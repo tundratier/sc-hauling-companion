@@ -20,7 +20,7 @@ const s = () => useAppStore.getState()
 beforeEach(() => {
   localStorage.clear()
   useAppStore.setState(useAppStore.getInitialState(), true)
-  useAppStore.setState({ stops: [10, 11, 12, 13] })
+  useAppStore.setState({ stops: ['L10', 'L11', 'L12', 'L13'] })
 })
 
 describe('trip actions', () => {
@@ -69,7 +69,7 @@ describe('trip reset on route changes', () => {
   }
 
   it.each([
-    ['add', () => s().addStop(99)],
+    ['add', () => s().addStop('L99')],
     ['remove', () => s().removeStop(0)],
     ['reorder', () => s().moveStop(0, 2)],
     ['reverse', () => s().reverseStops()],
@@ -95,9 +95,9 @@ describe('trip reset on route changes', () => {
   })
 
   it('does not reset when adding a stop is refused at the maximum', () => {
-    useAppStore.setState({ stops: Array.from({ length: 10 }, (_, i) => i + 1) })
+    useAppStore.setState({ stops: Array.from({ length: 10 }, (_, i) => `L${i + 1}`) })
     s().departStop()
-    s().addStop(99)
+    s().addStop('L99')
     expect(s().trip.currentStop).toBe(1)
   })
 })

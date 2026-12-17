@@ -1,7 +1,6 @@
 import type { CalcData, StopoverLeg } from '../../calc'
 import { pairProfits } from '../../calc/pairProfits'
-import type { Terminal } from '../../domain/types'
-import { candidateTerminals } from './candidates'
+import { candidateLocations } from './candidates'
 import type { MapIndexes } from './map'
 import {
   MAX_ROUTE_STOPS,
@@ -13,7 +12,6 @@ import {
 } from './types'
 
 export interface SuggestEnv {
-  terminals: Terminal[]
   data: CalcData
   map: MapIndexes
 }
@@ -89,35 +87,42 @@ interface Best {
  * list is extended, so a leaf costs O(route length). Candidates are pruned per gap by the
  * single-stop detour rule before the search; the forward rule, the per-gap / total / per-group
  * limits and the 10-stop cap are enforced while descending. Deterministic: ties are broken by
- * shorter total distance, fewer dynamic stops, then the smallest list of terminal ids.
+ * shorter total distance, fewer dynamic stops, then the smallest list of location keys.
  */
 export function suggestStops(req: SuggestRequest, env: SuggestEnv): SuggestOutcome {
   const { fixed, options } = req
   const n = fixed.length
   const accepted = (req.accepted ?? []).map((a) => ({
-    terminalId: a.terminalId,
+    locationKey: a.locationKey,
     afterFixed: Math.min(n - 1, Math.max(-1, a.afterFixed)),
   }))
   if (n < 2) return { kind: 'unavailable', reason: 'Add at least two stops first.' }
-  if (!fixed.some((id) => env.map.nodeOfTerminal(id))) {
+  // stops are locations (§6.9); a location takes the map node of its first terminal that has one
+  const locationOf = (key: string) => env.data.locationByKey.get(key)
+  const nodeOf = (key: string) => {
+    const location = locationOf(key)
+    return location && env.map.nodeOfLocation(location)
+  }
+  const distance = (a: string, b: string) => env.map.distanceBetween(locationOf(a), locationOf(b))
+  if (!fixed.some((key) => nodeOf(key))) {
     return { kind: 'unavailable', reason: 'None of the stops has a position on the map.' }
   }
   const t0 = performance.now()
   const budgetMs = req.budgetMs ?? DEFAULT_BUDGET_MS
 
   // --- candidates, pruned per gap by the single-stop detour --------------------------------
-  const pool = candidateTerminals(
-    env.terminals,
-    [...fixed, ...accepted.map((a) => a.terminalId)],
+  const pool = candidateLocations(
+    env.data.locations,
+    [...fixed, ...accepted.map((a) => a.locationKey)],
     req.dismissed,
     env.map,
     env.data,
     options.safeLoadingOnly,
   )
   const acceptedInGap = (g: number) => accepted.filter((a) => a.afterFixed === g).length
-  const gapCandidates: number[][] = [] // terminal ids per gap
+  const gapCandidates: string[][] = [] // location keys per gap
   for (let g = 0; g < n - 1; g++) {
-    const dAB = env.map.distance(fixed[g], fixed[g + 1])
+    const dAB = distance(fixed[g], fixed[g + 1])
     if (dAB === null || options.perGap - acceptedInGap(g) < 1) {
       gapCandidates.push([])
       continue
@@ -126,25 +131,25 @@ export function suggestStops(req: SuggestRequest, env: SuggestEnv): SuggestOutco
     gapCandidates.push(
       pool
         .filter((t) => {
-          const dAX = env.map.distance(fixed[g], t.id)
-          const dXB = env.map.distance(t.id, fixed[g + 1])
+          const dAX = distance(fixed[g], t.key)
+          const dXB = distance(t.key, fixed[g + 1])
           return dAX !== null && dXB !== null && dAX + dXB <= limit
         })
-        .map((t) => t.id),
+        .map((t) => t.key),
     )
   }
 
-  // --- universe of terminals, pair profits and distances ------------------------------------
-  const ids: number[] = []
-  const indexOf = new Map<number, number>()
-  const add = (id: number) => {
+  // --- universe of locations, pair profits and distances -----------------------------------
+  const ids: string[] = []
+  const indexOf = new Map<string, number>()
+  const add = (id: string) => {
     if (!indexOf.has(id)) {
       indexOf.set(id, ids.length)
       ids.push(id)
     }
   }
   fixed.forEach(add)
-  accepted.forEach((a) => add(a.terminalId))
+  accepted.forEach((a) => add(a.locationKey))
   for (const list of gapCandidates) list.forEach(add)
   const u = ids.length
   const pp = pairProfits(ids, req.calc, env.data, req.nowSec)
@@ -152,14 +157,14 @@ export function suggestStops(req: SuggestRequest, env: SuggestEnv): SuggestOutco
   const dist = new Float64Array(u * u).fill(Number.NaN)
   for (let a = 0; a < u; a++) {
     for (let b = 0; b < u; b++) {
-      const d = env.map.distance(ids[a], ids[b])
+      const d = distance(ids[a], ids[b])
       if (d !== null) dist[a * u + b] = d
     }
   }
   const D = (a: number, b: number) => dist[a * u + b]
   const groupKeys = ids.map((id) => {
-    const node = env.map.nodeOfTerminal(id)
-    return node ? env.map.groupOf(node) : `terminal:${id}`
+    const node = nodeOf(id)
+    return node ? env.map.groupOf(node) : id
   })
   const groupList = [...new Set(groupKeys)]
   const groupOfU = groupKeys.map((key) => groupList.indexOf(key))
@@ -175,7 +180,7 @@ export function suggestStops(req: SuggestRequest, env: SuggestEnv): SuggestOutco
   const fixedU = fixed.map((id) => indexOf.get(id) ?? -1)
   /** Accepted stops (universe indexes) per gap, shifted by one: slot 0 = before the first fixed stop. */
   const acceptedU: number[][] = Array.from({ length: n + 1 }, () => [])
-  for (const a of accepted) acceptedU[a.afterFixed + 1].push(indexOf.get(a.terminalId) ?? -1)
+  for (const a of accepted) acceptedU[a.afterFixed + 1].push(indexOf.get(a.locationKey) ?? -1)
 
   // --- depth-first search -------------------------------------------------------------------
   const seq = new Int32Array(MAX_ROUTE_STOPS + 1)
@@ -215,7 +220,7 @@ export function suggestStops(req: SuggestRequest, env: SuggestEnv): SuggestOutco
   }
 
   const newIds = (s: ArrayLike<number>, kinds: ArrayLike<number>, len: number) => {
-    const out: number[] = []
+    const out: string[] = []
     for (let i = 0; i < len; i++) if (kinds[i] === NEW) out.push(ids[s[i]])
     return out
   }
@@ -380,18 +385,18 @@ export function suggestStops(req: SuggestRequest, env: SuggestEnv): SuggestOutco
     for (const l of final.legs) {
       const name = nameOf(finalSeq[l.from], finalSeq[l.to])
       if (l.from === i) {
-        role.buy = { commodityName: name, toTerminalId: ids[finalSeq[l.to]], toIndex: l.to }
+        role.buy = { commodityName: name, toLocationKey: ids[finalSeq[l.to]], toIndex: l.to }
       }
       if (l.to === i) {
         role.sell = {
           commodityName: name,
-          fromTerminalId: ids[finalSeq[l.from]],
+          fromLocationKey: ids[finalSeq[l.from]],
           fromIndex: l.from,
         }
       }
     }
     stops.push({
-      terminalId: ids[x],
+      locationKey: ids[x],
       gapIndex: gap,
       position: position++,
       routeIndex: i,

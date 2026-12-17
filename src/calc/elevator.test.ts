@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest'
+import { locationKeyOf } from '../domain/locations'
 import type { Terminal } from '../domain/types'
 import {
   NOW,
@@ -13,11 +14,17 @@ import { calculate, elevatorLimit, elevatorSizes, generateCandidates } from '.'
 
 // the four terminal kinds of the §6.3 table
 const outpost = (id: number, over: Partial<Terminal> = {}) =>
-  terminal(id, { idSpaceStation: 0, idCity: 0, outpostName: `Outpost ${id}`, ...over })
+  terminal(id, {
+    idSpaceStation: 0,
+    idCity: 0,
+    idOutpost: id,
+    outpostName: `Outpost ${id}`,
+    ...over,
+  })
 const city = (id: number, over: Partial<Terminal> = {}) =>
-  terminal(id, { idSpaceStation: 0, idCity: 5, cityName: `City ${id}`, ...over })
+  terminal(id, { idSpaceStation: 0, idCity: id, cityName: `City ${id}`, ...over })
 const station = (id: number, over: Partial<Terminal> = {}) =>
-  terminal(id, { idSpaceStation: 3, idCity: 0, ...over })
+  terminal(id, { idSpaceStation: id, idCity: 0, ...over })
 const dockStation = (id: number) => station(id, { hasLoadingDock: true })
 
 describe('elevatorLimit / elevatorSizes (§6.3 table)', () => {
@@ -53,7 +60,7 @@ function gen(
   offers = [buyOffer(1, 1, 100), sellOffer(1, 2, 150)],
 ) {
   return generateCandidates(
-    makeInput({ stops: [1, 2], freeScu: 64, ...input }),
+    makeInput({ stops: terminals.slice(0, 2).map(locationKeyOf), freeScu: 64, ...input }),
     makeData({ commodities: [commodity(1)], terminals, offers }),
     NOW,
   )

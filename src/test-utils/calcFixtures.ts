@@ -1,4 +1,5 @@
 import { buildPriceIndexes, buildStaticIndexes } from '../api/indexes'
+import { buildLocations } from '../domain/locations'
 import {
   DEFAULT_CALC_OPTIONS,
   type CalcData,
@@ -24,6 +25,9 @@ export const commodity = (id: number, over: Partial<Commodity> = {}): Commodity 
   ...over,
 })
 
+/** Location key of a default fixture terminal (its own station). */
+export const stationKey = (id: number): string => `station:${id}`
+
 export const terminal = (id: number, over: Partial<Terminal> = {}): Terminal => ({
   id,
   name: `T${id}`,
@@ -42,8 +46,9 @@ export const terminal = (id: number, over: Partial<Terminal> = {}): Terminal => 
   isAvailableLive: true,
   isVisible: true,
   hasLoadingDock: false,
-  // a station by default (32 SCU elevators unless a test asks for a small hangar)
-  idSpaceStation: 1,
+  // a station of its own by default (32 SCU elevators unless a test asks for a small hangar);
+  // its location key is `station:<id>`, see `stationKey`
+  idSpaceStation: id,
   idCity: 0,
   idOutpost: 0,
   safeLoading: true,
@@ -96,15 +101,24 @@ export function makeData(spec: {
   terminals: Terminal[]
   offers: PriceOffer[]
 }): CalcData {
+  // every terminal counts, whatever its availability (the calculation never looked at it)
+  const locations = buildLocations(spec.terminals, spec.offers, true)
   return {
     ...buildStaticIndexes(spec.commodities, spec.terminals),
-    ...buildPriceIndexes(spec.offers),
+    ...locations,
+    ...buildPriceIndexes(spec.offers, locations),
   }
 }
 
+/**
+ * Calculation input for a test. `stops` may hold location keys or, as a shorthand, the ids of
+ * default fixture terminals (each its own station, `station:<id>`).
+ */
 export const makeInput = (
-  over: Omit<Partial<CalcInput>, 'options'> &
-    Pick<CalcInput, 'stops'> & { options?: Partial<CalcOptions> },
+  over: Omit<Partial<CalcInput>, 'options' | 'stops'> & {
+    stops: (string | number)[]
+    options?: Partial<CalcOptions>
+  },
 ): CalcInput => ({
   freeScu: 100,
   shipBoxSizes: [1, 2, 4, 8, 16, 24, 32],
@@ -112,5 +126,6 @@ export const makeInput = (
   smallHangar: false,
   budget: null,
   ...over,
+  stops: over.stops.map((s) => (typeof s === 'number' ? stationKey(s) : s)),
   options: { ...DEFAULT_CALC_OPTIONS, ...over.options },
 })

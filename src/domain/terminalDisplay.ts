@@ -1,3 +1,4 @@
+import type { Location } from './locations'
 import { normalize } from './search'
 import type { Terminal } from './types'
 
@@ -17,15 +18,46 @@ const compact = (normalized: string) => normalized.replaceAll(' ', '')
  * part (so `HDMS-Hahn` shows `Hurston · Magda · Stanton`, not `HDMS-Hahn · Stanton`).
  */
 export function terminalDisplay(terminal: Terminal): TerminalDisplay {
-  const primary = terminal.displayname || terminal.name
-  const seen = [normalize(primary)]
-  const parts: string[] = []
-  for (const part of [
+  return display(terminal.displayname || terminal.name, [
     terminal.name,
     terminal.planetName,
     terminal.moonName,
     terminal.starSystemName,
-  ]) {
+  ])
+}
+
+/**
+ * The same two lines for a location (§7.4). A single-terminal location reads exactly like its
+ * terminal; for several terminals the first part of the secondary line is their nicknames
+ * joined with ` + ` (`TDD Area 18 + Area 18 IO Tower · ArcCorp · Stanton`).
+ */
+export function locationDisplay(location: Location): TerminalDisplay {
+  const [first] = location.terminals
+  if (location.terminals.length === 1 && first) return terminalDisplay(first)
+  return display(location.name, [
+    location.terminals.map((t) => t.nickname || t.displayname || t.name).join(' + '),
+    location.planetName,
+    location.moonName,
+    location.starSystemName,
+  ])
+}
+
+/** A location's short name for route summaries and option lines: the terminal's, or its own. */
+export function locationShortName(location: Location | undefined, key?: string): string {
+  if (!location) return key ? unknownStop(key) : '?'
+  const [first] = location.terminals
+  return location.terminals.length === 1 && first
+    ? first.nickname || first.displayname || location.name
+    : location.name
+}
+
+/** What an unknown stop (a key the current data doesn't know) is called. */
+export const unknownStop = (key: string) => `Unknown stop (${key})`
+
+function display(primary: string, candidates: string[]): TerminalDisplay {
+  const seen = [normalize(primary)]
+  const parts: string[] = []
+  for (const part of candidates) {
     if (!part) continue
     const n = normalize(part)
     if (!n) continue

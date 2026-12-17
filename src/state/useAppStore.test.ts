@@ -79,8 +79,9 @@ describe('box size and filters', () => {
 })
 
 describe('route stops', () => {
-  const add = (...ids: number[]) => ids.forEach((id) => useAppStore.getState().addStop(id))
-  const stops = () => useAppStore.getState().stops
+  // stops are location keys; these tests count with the number inside `L<n>`
+  const add = (...ids: number[]) => ids.forEach((id) => useAppStore.getState().addStop(`L${id}`))
+  const stops = () => useAppStore.getState().stops.map((key) => Number(key.slice(1)))
 
   it('adds stops (the same terminal may repeat) up to 10', () => {
     add(1, 2, 1)
@@ -124,17 +125,17 @@ describe('route stops', () => {
 describe('persistence', () => {
   it('persists user input under shc:v1 (no actions, no API data)', () => {
     useAppStore.getState().selectVehicle(vehicle(100))
-    useAppStore.getState().addStop(10)
+    useAppStore.getState().addStop('station:10')
     useAppStore.getState().setTab('route')
     const saved = JSON.parse(localStorage.getItem(STORAGE_KEY)!)
-    expect(saved.version).toBe(2)
+    expect(saved.version).toBe(3)
     expect(saved.state).toMatchObject({
       tab: 'route',
       vehicleId: 100,
       freeScu: 46,
       boxMin: 4,
       boxMax: 16,
-      stops: [10],
+      stops: ['station:10'],
     })
     expect(Object.values(saved.state).some((v) => typeof v === 'function')).toBe(false)
   })
@@ -142,14 +143,18 @@ describe('persistence', () => {
   it('restores persisted state on rehydrate', async () => {
     localStorage.setItem(
       STORAGE_KEY,
-      JSON.stringify({ version: 1, state: { tab: 'trades', stops: [1, 2], freeScu: 12 } }),
+      JSON.stringify({ version: 1, state: { tab: 'trades', stops: ['L1', 'L2'], freeScu: 12 } }),
     )
     await useAppStore.persist.rehydrate()
-    expect(useAppStore.getState()).toMatchObject({ tab: 'trades', stops: [1, 2], freeScu: 12 })
+    expect(useAppStore.getState()).toMatchObject({
+      tab: 'trades',
+      stops: ['L1', 'L2'],
+      freeScu: 12,
+    })
   })
 })
 
-describe('migration to version 2 (four steps, SPEC §7.2)', () => {
+describe('migration to version 2 and 3 (four steps, SPEC §7.2)', () => {
   const rehydrate = async (version: number, state: Record<string, unknown>) => {
     localStorage.setItem(STORAGE_KEY, JSON.stringify({ version, state }))
     await useAppStore.persist.rehydrate()
@@ -157,7 +162,7 @@ describe('migration to version 2 (four steps, SPEC §7.2)', () => {
   }
 
   it.each(['ship', 'route', 'trades'] as const)('keeps the stored tab %s', async (tab) => {
-    expect((await rehydrate(1, { tab, stops: [1, 2] })).tab).toBe(tab)
+    expect((await rehydrate(1, { tab, stops: ['L1', 'L2'] })).tab).toBe(tab)
   })
 
   it('keeps the new EN ROUTE tab and falls back to SHIP for an unknown one', async () => {
@@ -168,7 +173,7 @@ describe('migration to version 2 (four steps, SPEC §7.2)', () => {
   it('keeps everything else, the trade filters included', async () => {
     const state = await rehydrate(1, {
       tab: 'trades',
-      stops: [3, 4, 5],
+      stops: ['L3', 'L4', 'L5'],
       freeScu: 24,
       includeIllegal: false,
       includeVolatileQt: true,
@@ -177,7 +182,7 @@ describe('migration to version 2 (four steps, SPEC §7.2)', () => {
       smallHangar: true,
     })
     expect(state).toMatchObject({
-      stops: [3, 4, 5],
+      stops: ['L3', 'L4', 'L5'],
       freeScu: 24,
       includeIllegal: false,
       includeVolatileQt: true,
@@ -217,5 +222,79 @@ describe('budget (SPEC §7.3)', () => {
       useAppStore.getState().setBudget(v)
       expect(useAppStore.getState().budget).toBeNull()
     }
+  })
+})
+
+describe('a route saved with terminal ids (SPEC §6.9)', () => {
+  const locationOfTerminal = new Map<number, string>([
+    [10, 'station:7'],
+    [11, 'city:5'],
+    [12, 'city:5'],
+    [13, 'outpost:301'],
+  ])
+  const save = (state: Record<string, unknown>, version = 2) =>
+    localStorage.setItem(STORAGE_KEY, JSON.stringify({ version, state }))
+  const s = () => useAppStore.getState()
+  const trip = { currentStop: 2, bought: [] }
+
+  it('waits for the static data: nothing is shown or computed for the old ids', async () => {
+    save({ stops: [10, 11, 13], origins: ['fixed', 'dynamic', 'fixed'], trip })
+    await useAppStore.persist.rehydrate()
+    expect(s().stops).toEqual([])
+    expect(s().origins).toEqual([])
+    expect(s().legacyRoute).toEqual({ stops: [10, 11, 13], origins: ['fixed', 'dynamic', 'fixed'] })
+    // a reload before the data is there keeps the pending route
+    const saved = JSON.parse(localStorage.getItem(STORAGE_KEY)!)
+    expect(saved.state.legacyRoute.stops).toEqual([10, 11, 13])
+    await useAppStore.persist.rehydrate()
+    expect(s().legacyRoute?.stops).toEqual([10, 11, 13])
+  })
+
+  it('turns into location keys once the data is there; the origins carry over', async () => {
+    save({ stops: [10, 11, 13], origins: ['fixed', 'dynamic', 'fixed'], trip })
+    await useAppStore.persist.rehydrate()
+    s().adoptLegacyRoute(locationOfTerminal)
+    expect(s().stops).toEqual(['station:7', 'city:5', 'outpost:301'])
+    expect(s().origins).toEqual(['fixed', 'dynamic', 'fixed'])
+    expect(s().legacyRoute).toBeNull()
+  })
+
+  it('keeps the trip when no stop merged: the indices are unchanged', async () => {
+    const bought = { key: '0:1:2', buyStop: 0, sellStop: 2, commodityId: 1 }
+    save({ stops: [10, 11, 13], trip: { currentStop: 1, bought: [bought] } })
+    await useAppStore.persist.rehydrate()
+    s().adoptLegacyRoute(locationOfTerminal)
+    expect(s().trip.currentStop).toBe(1)
+    expect(s().trip.bought).toHaveLength(1)
+  })
+
+  it('merges adjacent duplicates and resets the trip only because the list changed', async () => {
+    save({ stops: [10, 11, 12, 13], trip: { currentStop: 2, bought: [] } })
+    await useAppStore.persist.rehydrate()
+    s().adoptLegacyRoute(locationOfTerminal)
+    expect(s().stops).toEqual(['station:7', 'city:5', 'outpost:301'])
+    expect(s().trip).toEqual({ currentStop: 0, bought: [] })
+  })
+
+  it('keeps unknown terminal ids as terminal:<id>', async () => {
+    save({ stops: [10, 99999] })
+    await useAppStore.persist.rehydrate()
+    s().adoptLegacyRoute(locationOfTerminal)
+    expect(s().stops).toEqual(['station:7', 'terminal:99999'])
+  })
+
+  it('does nothing without a pending route, and never touches a route of location keys', async () => {
+    save({ stops: ['city:5', 'station:7'] }, 3)
+    await useAppStore.persist.rehydrate()
+    expect(s().legacyRoute).toBeNull()
+    s().adoptLegacyRoute(locationOfTerminal)
+    expect(s().stops).toEqual(['city:5', 'station:7'])
+  })
+
+  it('drops a damaged pending route instead of crashing', async () => {
+    save({ stops: [], legacyRoute: { stops: 'nope' } }, 3)
+    await useAppStore.persist.rehydrate()
+    expect(s().legacyRoute).toBeNull()
+    expect(s().stops).toEqual([])
   })
 })

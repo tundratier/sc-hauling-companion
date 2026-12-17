@@ -53,20 +53,20 @@ export type StopOrigin = 'fixed' | 'dynamic'
  * `fixed.length - 1`: after the last one; those two belong to no gap).
  */
 export interface AcceptedStop {
-  terminalId: number
+  locationKey: string
   afterFixed: number
 }
 
 export interface SuggestRequest {
-  /** The fixed stops: terminal ids in route order. */
-  fixed: number[]
+  /** The fixed stops: location keys in route order (§6.9). */
+  fixed: string[]
   /** Accepted dynamic stops in route order (default: none). */
   accepted?: AcceptedStop[]
   /** Current calc inputs (`stops` is ignored). */
   calc: Omit<CalcInput, 'stops'>
   options: SuggestOptions
-  /** Terminals the user dismissed. */
-  dismissed: number[]
+  /** Locations the user dismissed (keys). */
+  dismissed: string[]
   /** Unix seconds, for the price-age filter. */
   nowSec: number
   /** Time budget in ms; the search stops and flags "best found" when it is exceeded. */
@@ -76,13 +76,13 @@ export interface SuggestRequest {
 /** What a dynamic stop does in the chosen chain. */
 export interface SuggestedRole {
   /** Bought here and sold at `toTerminalId`. */
-  buy?: { commodityName: string; toTerminalId: number; toIndex: number }
+  buy?: { commodityName: string; toLocationKey: string; toIndex: number }
   /** Sold here, bought at `fromTerminalId`. */
-  sell?: { commodityName: string; fromTerminalId: number; fromIndex: number }
+  sell?: { commodityName: string; fromLocationKey: string; fromIndex: number }
 }
 
 export interface SuggestedStop {
-  terminalId: number
+  locationKey: string
   /** Inserted after fixed stop `gapIndex`. */
   gapIndex: number
   /** Position inside the gap (0 = first inserted stop). */
@@ -103,8 +103,8 @@ export interface SuggestResult {
   distanceAfter: number
   /** The chosen chain over the combined route, §6.6 form. */
   legs: StopoverLeg[]
-  /** Combined route: fixed, accepted and suggested terminal ids in order. */
-  route: number[]
+  /** Combined route: fixed, accepted and suggested location keys in order. */
+  route: string[]
   /** Origin per `route` entry (suggested stops become `dynamic`). */
   origins: StopOrigin[]
   /** The time budget was hit: the best result found so far. */

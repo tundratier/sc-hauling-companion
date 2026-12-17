@@ -10,11 +10,15 @@ import { setSuggestClient, type SuggestClient } from '../route/suggest/suggestCl
 import { useAppStore } from '../state/useAppStore'
 import { useDataStore } from '../state/useDataStore'
 import { useSuggestUi } from '../state/useSuggestUi'
-import { buyOffer, commodity, sellOffer, terminal } from '../test-utils/calcFixtures'
+import { buyOffer, commodity, sellOffer, stationKey, terminal } from '../test-utils/calcFixtures'
 import { testMap, type TestNode } from '../test-utils/mapFixture'
 import { json, urlOf } from '../test-utils/mockFetch'
 import { INITIAL_TRIP } from '../trip/tripReducer'
 import { EnRouteView } from './EnRouteView'
+
+// location key of a fixture terminal: its own station, except terminal 3 (an outpost without armistice)
+const K = (id: number) => (id === 3 ? 'outpost:3' : stationKey(id))
+const idOf = (key: string) => Number(key.split(':')[1])
 
 const nodes: TestNode[] = [
   { id: 'station:A', x: 0, terminals: [1] },
@@ -46,7 +50,7 @@ function seed(opts: { live?: string; offers?: ReturnType<typeof buyOffer>[] } = 
             name: 'Xray Outpost',
             planetName: 'Crusader',
             idSpaceStation: 0,
-            idOutpost: 9,
+            idOutpost: 3,
             safeLoading: false,
           }),
           terminal(4, {
@@ -76,7 +80,7 @@ function seed(opts: { live?: string; offers?: ReturnType<typeof buyOffer>[] } = 
     offlineError: null,
     refreshing: false,
   })
-  useAppStore.setState({ stops: [1, 2], freeScu: 10, boxMin: 1, boxMax: 32, vehicleId: null })
+  useAppStore.setState({ stops: [K(1), K(2)], freeScu: 10, boxMin: 1, boxMax: 32, vehicleId: null })
 }
 
 function serveMap(versions: string[] = ['4.10.2']) {
@@ -126,7 +130,7 @@ describe('EN ROUTE settings', () => {
 
   it('replaces the suggestion sections with a hint to ROUTE for fewer than two stops', () => {
     seed()
-    useAppStore.setState({ stops: [1] })
+    useAppStore.setState({ stops: [K(1)] })
     serveMap()
     render(<EnRouteView />)
     expect(screen.getByText(/Add at least two stops on ROUTE/)).toBeInTheDocument()
@@ -207,7 +211,7 @@ describe('suggestions in the route list', () => {
     render(<EnRouteView />)
     await waitForRows(1)
     await user.click(within(suggestedRows()[0]).getByRole('button', { name: 'Add' }))
-    expect(useAppStore.getState().stops).toEqual([1, 3, 2])
+    expect(useAppStore.getState().stops).toEqual([K(1), K(3), K(2)])
     expect(useAppStore.getState().trip).toEqual(INITIAL_TRIP)
     // the suggestion is recomputed for the new route: nothing left to add
     await waitFor(() =>
@@ -225,13 +229,13 @@ describe('suggestions in the route list', () => {
         sellOffer(2, 4, 1000),
       ],
     })
-    useAppStore.setState({ stops: [1, 2] })
+    useAppStore.setState({ stops: [K(1), K(2)] })
     serveMap()
     const user = userEvent.setup()
     render(<EnRouteView />)
     await waitFor(() => expect(suggestedRows().length).toBeGreaterThan(0), { timeout: 4000 })
     await user.click(screen.getByRole('button', { name: 'Add all' }))
-    const stops = useAppStore.getState().stops
+    const stops = useAppStore.getState().stops.map(idOf)
     expect(stops.length).toBeGreaterThan(2)
     expect(stops[0]).toBe(1)
     expect(stops).toContain(3)
@@ -246,8 +250,8 @@ describe('suggestions in the route list', () => {
     await user.click(
       within(suggestedRows()[0]).getByRole('button', { name: /Dismiss Xray Outpost/ }),
     )
-    expect(useSuggestUi.getState().dismissed).toEqual([3])
-    expect(useAppStore.getState().stops).toEqual([1, 2]) // dismissing never edits the route
+    expect(useSuggestUi.getState().dismissed).toEqual([K(3)])
+    expect(useAppStore.getState().stops).toEqual([K(1), K(2)]) // dismissing never edits the route
     expect(await screen.findByText('No profitable stops within a 150 % detour')).toBeInTheDocument()
     expect(suggestedRows()).toHaveLength(0)
     // dismissals are UI state only: no persisted block list
@@ -256,23 +260,23 @@ describe('suggestions in the route list', () => {
     view.unmount()
     render(<EnRouteView />)
     await screen.findByText('No profitable stops within a 150 % detour')
-    expect(useSuggestUi.getState().dismissed).toEqual([3])
+    expect(useSuggestUi.getState().dismissed).toEqual([K(3)])
   })
 
   it('forgets dismissals when the route is cleared or its fixed stops change', async () => {
     seed()
     serveMap()
     render(<EnRouteView />)
-    await waitFor(() => expect(useSuggestUi.getState().routeKey).toBe('1,2'))
-    useSuggestUi.getState().dismiss(3)
+    await waitFor(() => expect(useSuggestUi.getState().routeKey).toBe(`${K(1)},${K(2)}`))
+    useSuggestUi.getState().dismiss(K(3))
     useAppStore.getState().clearStops()
     await waitFor(() => expect(useSuggestUi.getState().dismissed).toEqual([]))
 
-    useAppStore.getState().addStop(1)
-    useAppStore.getState().addStop(2)
-    await waitFor(() => expect(useSuggestUi.getState().routeKey).toBe('1,2'))
-    useSuggestUi.getState().dismiss(3)
-    useAppStore.getState().addStop(4) // another fixed stop: a different route
+    useAppStore.getState().addStop(K(1))
+    useAppStore.getState().addStop(K(2))
+    await waitFor(() => expect(useSuggestUi.getState().routeKey).toBe(`${K(1)},${K(2)}`))
+    useSuggestUi.getState().dismiss(K(3))
+    useAppStore.getState().addStop(K(4)) // another fixed stop: a different route
     await waitFor(() => expect(useSuggestUi.getState().dismissed).toEqual([]))
   })
 
@@ -280,11 +284,11 @@ describe('suggestions in the route list', () => {
     seed()
     serveMap()
     render(<EnRouteView />)
-    await waitFor(() => expect(useSuggestUi.getState().routeKey).toBe('1,2'))
-    useSuggestUi.getState().dismiss(3)
-    useAppStore.getState().insertStop(1, 4, 'dynamic')
+    await waitFor(() => expect(useSuggestUi.getState().routeKey).toBe(`${K(1)},${K(2)}`))
+    useSuggestUi.getState().dismiss(K(3))
+    useAppStore.getState().insertStop(1, K(4), 'dynamic')
     await waitFor(() => expect(routeRows()).toHaveLength(3))
-    expect(useSuggestUi.getState().dismissed).toEqual([3])
+    expect(useSuggestUi.getState().dismissed).toEqual([K(3)])
   })
 
   it('says so when nothing qualifies and follows the detour setting in the message', async () => {
@@ -327,7 +331,7 @@ describe('suggestions in the route list', () => {
   it('has no drag handle or reorder buttons: reordering stays in ROUTE', async () => {
     seed()
     serveMap()
-    useAppStore.setState({ stops: [1, 4, 2], origins: ['fixed', 'dynamic', 'fixed'] })
+    useAppStore.setState({ stops: [K(1), K(4), K(2)], origins: ['fixed', 'dynamic', 'fixed'] })
     render(<EnRouteView />)
     await waitFor(() => expect(routeRows()).toHaveLength(3))
     expect(screen.queryByRole('button', { name: /Drag stop|Move stop/ })).not.toBeInTheDocument()
@@ -410,7 +414,7 @@ describe('safe loading (§6.8)', () => {
   it('marks route stops without safe loading, whether the option is on or off', async () => {
     seed()
     serveMap()
-    useAppStore.setState({ stops: [1, 3, 2], origins: ['fixed', 'fixed', 'fixed'] })
+    useAppStore.setState({ stops: [K(1), K(3), K(2)], origins: ['fixed', 'fixed', 'fixed'] })
     const user = userEvent.setup()
     render(<EnRouteView />)
     const badges = () =>
@@ -427,12 +431,12 @@ describe('route rows', () => {
   it('only dynamic stops have a remove button', async () => {
     seed()
     serveMap()
-    useAppStore.setState({ stops: [1, 4, 2], origins: ['fixed', 'dynamic', 'fixed'] })
+    useAppStore.setState({ stops: [K(1), K(4), K(2)], origins: ['fixed', 'dynamic', 'fixed'] })
     const user = userEvent.setup()
     render(<EnRouteView />)
     expect(screen.getAllByRole('button', { name: /^Remove stop/ })).toHaveLength(1)
     await user.click(screen.getByRole('button', { name: 'Remove stop 2' }))
-    expect(useAppStore.getState().stops).toEqual([1, 2])
+    expect(useAppStore.getState().stops).toEqual([K(1), K(2)])
   })
 })
 
@@ -544,7 +548,7 @@ describe('accepted dynamic stops keep counting (§6.7, §7.4a)', () => {
     sellOffer(2, 2, 150),
   ]
   const dynamicRoute = () =>
-    useAppStore.setState({ stops: [1, 4, 2], origins: ['fixed', 'dynamic', 'fixed'] })
+    useAppStore.setState({ stops: [K(1), K(4), K(2)], origins: ['fixed', 'dynamic', 'fixed'] })
 
   it('marks accepted stops DYNAMIC and shows the used budget', async () => {
     seed({ offers: twoStopOffers })
@@ -555,7 +559,7 @@ describe('accepted dynamic stops keep counting (§6.7, §7.4a)', () => {
     expect(suggestedRows()[0]).toHaveTextContent('Yankee Station')
     expect(screen.queryByText('DYNAMIC')).not.toBeInTheDocument()
     await user.click(within(suggestedRows()[0]).getByRole('button', { name: 'Add' }))
-    expect(useAppStore.getState().stops).toEqual([1, 4, 2])
+    expect(useAppStore.getState().stops).toEqual([K(1), K(4), K(2)])
     expect(useAppStore.getState().origins).toEqual(['fixed', 'dynamic', 'fixed'])
     const rows = routeRows()
     expect(rows[0]).not.toHaveTextContent('DYNAMIC')
@@ -581,7 +585,7 @@ describe('accepted dynamic stops keep counting (§6.7, §7.4a)', () => {
       expect(screen.getByText('No profitable stops within a 150 % detour')).toBeInTheDocument(),
     )
     expect(suggestedRows()).toHaveLength(0)
-    expect(useAppStore.getState().stops).toEqual([1, 4, 2])
+    expect(useAppStore.getState().stops).toEqual([K(1), K(4), K(2)])
   })
 
   it('suggests the rest of the gap once the per-gap limit allows it, in front of the accepted stop', async () => {
@@ -598,7 +602,7 @@ describe('accepted dynamic stops keep counting (§6.7, §7.4a)', () => {
     )
     expect(items).toEqual(['F', 'S', 'D', 'F']) // X sits before the accepted Y
     await user.click(within(suggestedRows()[0]).getByRole('button', { name: 'Add' }))
-    expect(useAppStore.getState().stops).toEqual([1, 3, 4, 2])
+    expect(useAppStore.getState().stops).toEqual([K(1), K(3), K(4), K(2)])
     expect(useAppStore.getState().origins).toEqual(['fixed', 'dynamic', 'dynamic', 'fixed'])
   })
 
@@ -610,7 +614,7 @@ describe('accepted dynamic stops keep counting (§6.7, §7.4a)', () => {
     render(<EnRouteView />)
     await waitForRows(2)
     await user.click(screen.getByRole('button', { name: 'Add all' }))
-    expect(useAppStore.getState().stops).toEqual([1, 3, 4, 2])
+    expect(useAppStore.getState().stops).toEqual([K(1), K(3), K(4), K(2)])
     expect(useAppStore.getState().origins).toEqual(['fixed', 'dynamic', 'dynamic', 'fixed'])
     expect(useAppStore.getState().trip).toEqual(INITIAL_TRIP)
   })
@@ -623,13 +627,13 @@ describe('accepted dynamic stops keep counting (§6.7, §7.4a)', () => {
     render(<EnRouteView />)
     expect(await screen.findByText('1 of 1 dynamic stops used')).toBeInTheDocument()
     expect(suggestedRows()).toHaveLength(0)
-    expect(useAppStore.getState().stops).toEqual([1, 4, 2])
+    expect(useAppStore.getState().stops).toEqual([K(1), K(4), K(2)])
   })
 
   it('shows the hint instead of suggestions while fewer than two fixed stops are left', () => {
     seed()
     serveMap()
-    useAppStore.setState({ stops: [1, 4], origins: ['fixed', 'dynamic'] })
+    useAppStore.setState({ stops: [K(1), K(4)], origins: ['fixed', 'dynamic'] })
     render(<EnRouteView />)
     expect(screen.getByText(/Add at least two stops on ROUTE/)).toBeInTheDocument()
   })

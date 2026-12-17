@@ -1,7 +1,7 @@
-import type { PriceOffer, Vehicle } from '../domain/types'
+import type { PriceOffer, Terminal, Vehicle } from '../domain/types'
 import { useAppStore } from '../state/useAppStore'
 import { useDataStore } from '../state/useDataStore'
-import { commodity, terminal } from './calcFixtures'
+import { commodity, stationKey, terminal } from './calcFixtures'
 
 export const vehicle: Vehicle = {
   id: 100,
@@ -18,13 +18,24 @@ export const vehicle: Vehicle = {
 export interface TradesSeed {
   offers: PriceOffer[]
   commodities: ReturnType<typeof commodity>[]
+  /** Replaces the four default fixture terminals (each its own station). */
+  terminals?: Terminal[]
+  /** Location keys, when the route is not made of the default stations. */
+  stopKeys?: string[]
+  /** Ids of the fixture terminals (each its own station); stored as location keys. */
   stops?: number[]
 }
 
 /** Put static data, prices and a route into the stores as if everything was loaded. */
-export function seedTrades({ offers, commodities, stops = [1, 2, 3] }: TradesSeed) {
+export function seedTrades({
+  offers,
+  commodities,
+  terminals,
+  stopKeys,
+  stops = [1, 2, 3],
+}: TradesSeed) {
   useAppStore.setState({
-    stops,
+    stops: stopKeys ?? stops.map(stationKey),
     vehicleId: 100,
     freeScu: 46,
     boxMin: 1,
@@ -35,7 +46,7 @@ export function seedTrades({ offers, commodities, stops = [1, 2, 3] }: TradesSee
     staticData: {
       data: {
         commodities,
-        terminals: [
+        terminals: terminals ?? [
           terminal(1, {
             displayname: 'ARC-L1 Wide Forest Station',
             nickname: 'ARC-L1',

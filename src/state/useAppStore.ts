@@ -2,6 +2,7 @@ import { create } from 'zustand'
 import { persist } from 'zustand/middleware'
 import type { Vehicle } from '../domain/types'
 import { STD_BOX_SIZES } from '../domain/types'
+import { migrateRoute } from '../route/migrate'
 import {
   DEFAULT_SUGGEST_OPTIONS,
   normalizeSuggestOptions,
@@ -19,6 +20,12 @@ import {
   type BoughtLine,
   type TripState,
 } from '../trip/tripReducer'
+
+/** A saved route of terminal ids (before revision 19). */
+export interface LegacyRoute {
+  stops: number[]
+  origins: StopOrigin[]
+}
 
 export type Tab = 'ship' | 'route' | 'enroute' | 'trades'
 
@@ -62,13 +69,19 @@ export interface AppState {
   /** Optional price age filter in days; null = off. */
   maxPriceAgeDays: number | null
   showUnavailableTerminals: boolean
-  /** Terminal ids in route order; the same terminal may appear more than once. */
-  stops: number[]
+  /** Location keys in route order (SPEC §6.9); the same location may appear more than once. */
+  stops: string[]
   /**
    * Origin of each stop, parallel to `stops` (SPEC §6.7): `fixed` = entered by the user,
    * `dynamic` = an accepted suggestion. Moves with the stop on reorder, reverse and remove.
    */
   origins: StopOrigin[]
+  /**
+   * A route saved before revision 19 (terminal ids) waiting for the static data: location keys
+   * need it, so the route is adopted once it is loaded (`adoptLegacyRoute`). Until then `stops`
+   * is empty and nothing is shown or computed for the old ids (SPEC §6.9).
+   */
+  legacyRoute: LegacyRoute | null
   /** Trip mode progress (SPEC §7.6); resets whenever the stop list changes. */
   trip: TripState
   /** "Add profitable stops" options (SPEC §6.7). */
@@ -86,19 +99,21 @@ export interface AppState {
   setHideLowStock: (v: boolean) => void
   setMaxPriceAgeDays: (days: number | null) => void
   setShowUnavailableTerminals: (v: boolean) => void
-  addStop: (terminalId: number) => void
+  /** Turn a saved route of terminal ids into location keys, merging adjacent duplicates. */
+  adoptLegacyRoute: (locationOfTerminal: ReadonlyMap<number, string>) => void
+  addStop: (locationKey: string) => void
   removeStop: (index: number) => void
   moveStop: (from: number, to: number) => void
   reverseStops: () => void
   clearStops: () => void
   /** Insert a terminal at `index` (accepting a suggested stop: `dynamic`, the default). */
-  insertStop: (index: number, terminalId: number, origin?: StopOrigin) => void
+  insertStop: (index: number, locationKey: string, origin?: StopOrigin) => void
   /** Replace the whole stop list (accepting all suggested stops); at most 10 stops. */
-  replaceStops: (stops: number[], origins: StopOrigin[]) => void
+  replaceStops: (stops: string[], origins: StopOrigin[]) => void
   setSuggestOptions: (options: Partial<SuggestOptions>) => void
   toggleBought: (line: BoughtLine) => void
   /** Move a waiting sell reminder to another stop ("Can't sell all?", §7.6). */
-  moveReminder: (key: string, stop: number, unitSell: number) => void
+  moveReminder: (key: string, stop: number, unitSell: number, terminalId?: number) => void
   departStop: () => void
   undoDepart: () => void
   /** Finish the route: clear the stops, reset the trip and open ROUTE. */
@@ -122,14 +137,14 @@ export const clampFreeScu = (scu: number, shipScu?: number | null): number => {
 
 /** `origins` fitted to `stops`: missing or surplus entries count as `fixed` (old saved state). */
 export function normalizeOrigins(
-  stops: readonly number[],
+  stops: readonly unknown[],
   origins: readonly StopOrigin[] | undefined,
 ): StopOrigin[] {
   return stops.map((_, i) => (origins?.[i] === 'dynamic' ? 'dynamic' : 'fixed'))
 }
 
 /** New stop list; the trip resets whenever the route actually changes. */
-function withStops(s: AppState, stops: number[], origins: StopOrigin[]): Partial<AppState> {
+function withStops(s: AppState, stops: string[], origins: StopOrigin[]): Partial<AppState> {
   const before = normalizeOrigins(s.stops, s.origins)
   if (sameRoute(s.stops, stops)) {
     return before.every((o, i) => o === origins[i]) ? {} : { origins }
@@ -155,6 +170,7 @@ export const useAppStore = create<AppState>()(
       showUnavailableTerminals: false,
       stops: [],
       origins: [],
+      legacyRoute: null,
       trip: INITIAL_TRIP,
       suggest: DEFAULT_SUGGEST_OPTIONS,
 
@@ -181,11 +197,23 @@ export const useAppStore = create<AppState>()(
       setHideLowStock: (hideLowStock) => set({ hideLowStock }),
       setMaxPriceAgeDays: (maxPriceAgeDays) => set({ maxPriceAgeDays }),
       setShowUnavailableTerminals: (showUnavailableTerminals) => set({ showUnavailableTerminals }),
-      addStop: (terminalId) =>
+      adoptLegacyRoute: (locationOfTerminal) =>
+        set((s) => {
+          if (!s.legacyRoute) return s
+          const { stops, origins, merged } = migrateRoute(
+            s.legacyRoute.stops,
+            s.legacyRoute.origins,
+            locationOfTerminal,
+          )
+          // trip progress is kept when no stop merged: the indices are unchanged and the
+          // snapshots don't depend on terminal ids (§6.9)
+          return { stops, origins, legacyRoute: null, ...(merged ? { trip: INITIAL_TRIP } : {}) }
+        }),
+      addStop: (locationKey) =>
         set((s) => {
           if (s.stops.length >= MAX_STOPS) return s
           const origins = normalizeOrigins(s.stops, s.origins)
-          return withStops(s, [...s.stops, terminalId], [...origins, 'fixed'])
+          return withStops(s, [...s.stops, locationKey], [...origins, 'fixed'])
         }),
       removeStop: (index) =>
         set((s) => {
@@ -214,14 +242,14 @@ export const useAppStore = create<AppState>()(
           withStops(s, [...s.stops].reverse(), normalizeOrigins(s.stops, s.origins).reverse()),
         ),
       clearStops: () => set((s) => withStops(s, [], [])),
-      insertStop: (index, terminalId, origin = 'dynamic') =>
+      insertStop: (index, locationKey, origin = 'dynamic') =>
         set((s) => {
           if (s.stops.length >= MAX_STOPS) return s
           const at = Math.min(Math.max(0, index), s.stops.length)
           const origins = normalizeOrigins(s.stops, s.origins)
           return withStops(
             s,
-            [...s.stops.slice(0, at), terminalId, ...s.stops.slice(at)],
+            [...s.stops.slice(0, at), locationKey, ...s.stops.slice(at)],
             [...origins.slice(0, at), origin, ...origins.slice(at)],
           )
         }),
@@ -232,8 +260,8 @@ export const useAppStore = create<AppState>()(
       setSuggestOptions: (options) =>
         set((s) => ({ suggest: normalizeSuggestOptions({ ...s.suggest, ...options }) })),
       toggleBought: (line) => set((s) => ({ trip: toggleBought(s.trip, line) })),
-      moveReminder: (key, stop, unitSell) =>
-        set((s) => ({ trip: moveReminder(s.trip, key, stop, unitSell) })),
+      moveReminder: (key, stop, unitSell, terminalId) =>
+        set((s) => ({ trip: moveReminder(s.trip, key, stop, unitSell, terminalId) })),
       departStop: () => set((s) => ({ trip: depart(s.trip, s.stops.length) })),
       undoDepart: () => set((s) => ({ trip: undo(s.trip) })),
       completeRoute: () => set({ stops: [], origins: [], trip: complete(), tab: 'route' }),
@@ -241,7 +269,8 @@ export const useAppStore = create<AppState>()(
     {
       name: STORAGE_KEY,
       // 2: four tabs, the filters move to EN ROUTE, the suggestions lose their on/off toggle
-      version: 2,
+      // 3: stops are location keys; a saved route of terminal ids is adopted once the data is there
+      version: 3,
       migrate: (persisted) => migratePersisted(persisted),
       // `origins` was added without a version bump: state saved before it has none, and every
       // saved stop then counts as entered by the user (`fixed`).
@@ -265,6 +294,7 @@ export const useAppStore = create<AppState>()(
         showUnavailableTerminals: s.showUnavailableTerminals,
         stops: s.stops,
         origins: s.origins,
+        legacyRoute: s.legacyRoute,
         trip: s.trip,
         suggest: s.suggest,
       }),
@@ -299,9 +329,40 @@ export function migratePersisted(value: unknown): AppState {
   if ('tab' in saved && !isTab(saved.tab)) saved.tab = 'ship'
   if (saved.suggest !== undefined) saved.suggest = normalizeSuggestOptions({ ...saved.suggest })
   if ('budget' in saved) saved.budget = normalizeBudget(saved.budget)
+  // stops: terminal ids (before revision 19) wait for the static data, location keys stay
+  const rawStops: unknown = saved.stops
+  if (Array.isArray(rawStops)) {
+    const ids = rawStops.filter((x): x is number => typeof x === 'number')
+    if (ids.length > 0) {
+      const origins: unknown = saved.origins
+      saved.legacyRoute = {
+        stops: ids,
+        origins: normalizeOrigins(ids, Array.isArray(origins) ? origins : []),
+      }
+      saved.stops = []
+      saved.origins = []
+    } else {
+      saved.stops = rawStops.filter((x): x is string => typeof x === 'string')
+    }
+  }
+  if (saved.legacyRoute !== undefined && saved.legacyRoute !== null) {
+    saved.legacyRoute = readLegacyRoute(saved.legacyRoute)
+  }
   // zustand merges the result into the full state (functions included) afterwards
   // oxlint-disable-next-line typescript/no-unsafe-type-assertion
   return saved as AppState
+}
+
+/** A persisted pending route, checked: terminal ids and their origins, else nothing. */
+function readLegacyRoute(value: unknown): LegacyRoute | null {
+  if (typeof value !== 'object' || value === null || !('stops' in value)) return null
+  const raw: unknown = value.stops
+  if (!Array.isArray(raw)) return null
+  const stops = raw.filter((x): x is number => typeof x === 'number')
+  const origins: unknown = 'origins' in value ? value.origins : []
+  return stops.length === 0
+    ? null
+    : { stops, origins: normalizeOrigins(stops, Array.isArray(origins) ? origins : []) }
 }
 
 /** Only pad S counts as a small hangar (not XS, not M); unknown pads preset to off (§7.3). */
