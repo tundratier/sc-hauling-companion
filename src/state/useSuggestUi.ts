@@ -6,10 +6,11 @@ import { create } from 'zustand'
  * never persisted.
  */
 interface SuggestUiState {
-  dismissed: number[]
+  /** Location keys. */
+  dismissed: string[]
   /** Fixed stops (joined ids) the dismissals belong to. */
   routeKey: string
-  dismiss: (terminalId: number) => void
+  dismiss: (locationKey: string) => void
   /** The route as seen now: dismissals made for another route are forgotten. */
   forRoute: (routeKey: string) => void
 }
@@ -17,9 +18,9 @@ interface SuggestUiState {
 export const useSuggestUi = create<SuggestUiState>()((set) => ({
   dismissed: [],
   routeKey: '',
-  dismiss: (terminalId) =>
+  dismiss: (locationKey) =>
     set((s) =>
-      s.dismissed.includes(terminalId) ? s : { dismissed: [...s.dismissed, terminalId] },
+      s.dismissed.includes(locationKey) ? s : { dismissed: [...s.dismissed, locationKey] },
     ),
   forRoute: (routeKey) => set((s) => (s.routeKey === routeKey ? s : { dismissed: [], routeKey })),
 }))

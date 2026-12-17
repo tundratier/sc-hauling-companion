@@ -193,9 +193,9 @@ describe('generateCandidates', () => {
         offers: [buyOffer(1, 1, 100, { containerSizes: [] }), sellOffer(1, 2, 150)],
       }
       expect(gen(spec, { stops: [1, 2] }).hauls[0].boxSizes).toEqual([1, 2, 4, 8, 16, 24, 32])
-      // buy terminal missing from the index behaves the same
+      // a terminal the data doesn't know has no location: its offers are ignored (§6.9)
       const missing = { ...spec, terminals: [terminal(2)] }
-      expect(gen(missing, { stops: [1, 2] }).hauls[0].boxSizes).toEqual([1, 2, 4, 8, 16, 24, 32])
+      expect(gen(missing, { stops: [1, 2] }).hauls).toEqual([])
     })
 
     it('assumes all standard sizes and caps at 32 for an unknown ship (flagged)', () => {

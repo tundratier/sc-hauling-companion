@@ -1,20 +1,20 @@
-import { useCallback, useMemo, useRef, useState, type PointerEvent } from 'react'
+import { useCallback, useRef, useState, type PointerEvent } from 'react'
 import { Combobox } from '../components/Combobox'
 import { DataGate } from '../components/DataGate'
 import { StopBadges } from '../components/Badges'
-import { searchTerminals } from '../domain/search'
-import { terminalDisplay } from '../domain/terminalDisplay'
-import type { Terminal } from '../domain/types'
+import type { Location } from '../domain/locations'
+import { searchLocations } from '../domain/search'
+import { locationDisplay, unknownStop } from '../domain/terminalDisplay'
+import { useLocations } from '../hooks/useLocations'
 import { indexAtY } from '../lib/drag'
 import { MAX_STOPS, MIN_STOPS, normalizeOrigins, useAppStore } from '../state/useAppStore'
-import { useDataStore } from '../state/useDataStore'
 import { inProgress } from '../trip/tripReducer'
 
 interface StopRowProps {
   index: number
   count: number
-  terminal: Terminal | undefined
-  terminalId: number
+  location: Location | undefined
+  locationKey: string
   dynamic: boolean
   dragging: boolean
   over: boolean
@@ -27,8 +27,8 @@ interface StopRowProps {
 }
 
 function StopRow(p: StopRowProps) {
-  const display = p.terminal ? terminalDisplay(p.terminal) : undefined
-  const name = display?.primary ?? `Unknown terminal (#${p.terminalId})`
+  const display = p.location ? locationDisplay(p.location) : undefined
+  const name = display?.primary ?? unknownStop(p.locationKey)
   return (
     <li
       data-stop-row
@@ -38,7 +38,7 @@ function StopRow(p: StopRowProps) {
       <div className="stop__text">
         <div className="stop__primary">{name}</div>
         {display?.secondary && <div className="stop__secondary">{display.secondary}</div>}
-        <StopBadges dynamic={p.dynamic} safe={p.terminal?.safeLoading !== false} />
+        <StopBadges dynamic={p.dynamic} safe={p.location?.safeLoading !== false} />
       </div>
       <div className="stop__actions">
         <button
@@ -83,8 +83,11 @@ function StopRow(p: StopRowProps) {
   )
 }
 
+const EMPTY_LOCATIONS = new Map<string, Location>()
+const EMPTY_LIST: Location[] = []
+
 function RouteEditor() {
-  const terminals = useDataStore((s) => s.staticData!.data.terminals)
+  const locations = useLocations()
   const app = useAppStore()
   const { stops } = app
   const origins = normalizeOrigins(stops, app.origins)
@@ -93,15 +96,9 @@ function RouteEditor() {
   const [drag, setDrag] = useState<{ from: number; over: number } | null>(null)
   const listRef = useRef<HTMLOListElement>(null)
 
-  const byId = useMemo(() => new Map(terminals.map((t) => [t.id, t])), [terminals])
-  const available = useMemo(
-    () =>
-      app.showUnavailableTerminals
-        ? terminals
-        : terminals.filter((t) => t.isAvailableLive && t.isVisible),
-    [terminals, app.showUnavailableTerminals],
-  )
-  const search = useCallback((query: string) => searchTerminals(available, query), [available])
+  const byId = locations?.locationByKey ?? EMPTY_LOCATIONS
+  const available = locations?.locations ?? EMPTY_LIST
+  const search = useCallback((query: string) => searchLocations(available, query), [available])
   const full = stops.length >= MAX_STOPS
 
   const rowAt = (y: number) =>
@@ -136,7 +133,8 @@ function RouteEditor() {
       )}
       {stops.length === 0 ? (
         <p className="panel muted">
-          No stops yet. Add the terminals you must visit, in order — at least {MIN_STOPS}.
+          No stops yet. Add the cities, stations and outposts you must visit, in order — at least{' '}
+          {MIN_STOPS}.
         </p>
       ) : (
         <ol ref={listRef} className="stops" aria-label="Route stops">
@@ -145,8 +143,8 @@ function RouteEditor() {
               key={`${i}-${id}`}
               index={i}
               count={stops.length}
-              terminal={byId.get(id)}
-              terminalId={id}
+              location={byId.get(id)}
+              locationKey={id}
               dynamic={origins[i] === 'dynamic'}
               dragging={drag?.from === i}
               over={!!drag && drag.over === i && drag.from !== i}
@@ -170,17 +168,17 @@ function RouteEditor() {
         ) : (
           <Combobox
             label="Add stop"
-            placeholder="Terminal, station or city, e.g. arc l1"
+            placeholder="City, station or outpost, e.g. arc l1"
             search={search}
-            getKey={(t) => t.id}
-            renderOption={(t) => {
-              const { primary, secondary } = terminalDisplay(t)
+            getKey={(l) => l.key}
+            renderOption={(l) => {
+              const { primary, secondary } = locationDisplay(l)
               return { primary, secondary }
             }}
-            onSelect={(t) => app.addStop(t.id)}
+            onSelect={(l) => app.addStop(l.key)}
             clearOnSelect
             placement="auto"
-            emptyText="No terminal matches"
+            emptyText="No location matches"
           />
         )}
         <label className="toggle">

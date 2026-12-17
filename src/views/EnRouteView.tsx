@@ -1,40 +1,37 @@
-import { useMemo } from 'react'
 import { StopBadges } from '../components/Badges'
 import { DataGate } from '../components/DataGate'
 import { SuggestSettings, SuggestSummary } from '../components/SuggestPanel'
 import { SuggestedRow } from '../components/SuggestedRow'
 import { TradeFilters } from '../components/TradeFilters'
-import { terminalDisplay } from '../domain/terminalDisplay'
-import type { Terminal } from '../domain/types'
+import type { Location } from '../domain/locations'
+import { locationDisplay, unknownStop } from '../domain/terminalDisplay'
+import { useLocations } from '../hooks/useLocations'
 import { useSuggestions } from '../hooks/useSuggestions'
 import { normalizeOrigins, useAppStore } from '../state/useAppStore'
-import { useDataStore } from '../state/useDataStore'
 import { useSuggestUi } from '../state/useSuggestUi'
 
-/** A route stop as a compact row: number, terminal, badges; only dynamic stops can be removed. */
+/** A route stop as a compact row: number, location, badges; only dynamic stops can be removed. */
 function RouteStopRow({
   index,
-  terminal,
-  terminalId,
+  location,
+  locationKey,
   dynamic,
   onRemove,
 }: {
   index: number
-  terminal: Terminal | undefined
-  terminalId: number
+  location: Location | undefined
+  locationKey: string
   dynamic: boolean
   onRemove: () => void
 }) {
-  const display = terminal ? terminalDisplay(terminal) : undefined
+  const display = location ? locationDisplay(location) : undefined
   return (
     <li className="stop stop--compact">
       <span className="stop__index num">{index + 1}</span>
       <div className="stop__text">
-        <div className="stop__primary">
-          {display?.primary ?? `Unknown terminal (#${terminalId})`}
-        </div>
+        <div className="stop__primary">{display?.primary ?? unknownStop(locationKey)}</div>
         {display?.secondary && <div className="stop__secondary">{display.secondary}</div>}
-        <StopBadges dynamic={dynamic} safe={terminal?.safeLoading !== false} />
+        <StopBadges dynamic={dynamic} safe={location?.safeLoading !== false} />
       </div>
       {dynamic && (
         <div className="stop__actions">
@@ -52,8 +49,10 @@ function RouteStopRow({
   )
 }
 
+const EMPTY_LOCATIONS = new Map<string, Location>()
+
 function EnRouteContent() {
-  const terminals = useDataStore((s) => s.staticData!.data.terminals)
+  const locations = useLocations()
   const stops = useAppStore((s) => s.stops)
   const storedOrigins = useAppStore((s) => s.origins)
   const safeLoadingOnly = useAppStore((s) => s.suggest.safeLoadingOnly)
@@ -66,7 +65,7 @@ function EnRouteContent() {
   const suggestion = useSuggestions()
 
   const origins = normalizeOrigins(stops, storedOrigins)
-  const byId = useMemo(() => new Map(terminals.map((t) => [t.id, t])), [terminals])
+  const byId = locations?.locationByKey ?? EMPTY_LOCATIONS
   const suggested = suggestion.status === 'ready' ? suggestion.result : null
   const mapInfo =
     suggestion.status === 'none' ||
@@ -113,8 +112,8 @@ function EnRouteContent() {
               <RouteStopRow
                 key={`${i}-${id}`}
                 index={i}
-                terminal={byId.get(id)}
-                terminalId={id}
+                location={byId.get(id)}
+                locationKey={id}
                 dynamic={origins[i] === 'dynamic'}
                 onRemove={() => removeStop(i)}
               />,
@@ -123,12 +122,12 @@ function EnRouteContent() {
                 .sort((a, b) => a.routeIndex - b.routeIndex)
                 .map((s) => (
                   <SuggestedRow
-                    key={`suggested-${s.terminalId}`}
+                    key={`suggested-${s.locationKey}`}
                     stop={s}
                     result={suggested!}
                     byId={byId}
-                    onAdd={() => insertStop(s.insertAt, s.terminalId, 'dynamic')}
-                    onDismiss={() => dismiss(s.terminalId)}
+                    onAdd={() => insertStop(s.insertAt, s.locationKey, 'dynamic')}
+                    onDismiss={() => dismiss(s.locationKey)}
                   />
                 )),
             ])}

@@ -1356,3 +1356,27 @@ select.input:disabled {
 .stop--compact .stop__actions {
   flex: none;
 }
+
+/* One card, several terminals (SPEC §7.5): a part per terminal, a 1 px line between the parts and
+   a small nickname label at the top of each. A single part has neither label nor line. */
+.stop-part {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+}
+
+.stop-part--divided + .stop-part--divided {
+  padding-top: 8px;
+  border-top: 1px solid var(--line);
+}
+
+.stop-part__label {
+  margin: 0;
+  color: var(--amber-dim);
+  font-family: var(--font-mono);
+  font-size: 0.75rem;
+  font-weight: 400;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}

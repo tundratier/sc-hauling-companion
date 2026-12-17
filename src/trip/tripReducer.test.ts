@@ -29,6 +29,7 @@ import {
   onBoard,
   remindersAt,
   sameRoute,
+  sellTerminalOf,
   snapshotOf,
   stopItems,
   summaryText,
@@ -236,9 +237,9 @@ describe('complete', () => {
 
 describe('route changes and clamping', () => {
   it('detects whether the route changed', () => {
-    expect(sameRoute([1, 2, 3], [1, 2, 3])).toBe(true)
-    expect(sameRoute([1, 2, 3], [1, 3, 2])).toBe(false)
-    expect(sameRoute([1, 2], [1, 2, 3])).toBe(false)
+    expect(sameRoute(['a', 'b', 'c'], ['a', 'b', 'c'])).toBe(true)
+    expect(sameRoute(['a', 'b', 'c'], ['a', 'c', 'b'])).toBe(false)
+    expect(sameRoute(['a', 'b'], ['a', 'b', 'c'])).toBe(false)
   })
 
   it('knows when a trip is in progress', () => {
@@ -389,5 +390,31 @@ describe('moveReminder ("Can\'t sell all?", §7.6)', () => {
   it('survives a JSON round trip (persisted with the trip)', () => {
     const moved = moveReminder(waiting(), '0:1:2', 3, 3500)
     expect(JSON.parse(JSON.stringify(moved))).toEqual(moved)
+  })
+})
+
+describe('terminals in the snapshot (SPEC §6.9, §7.6)', () => {
+  it('remembers the buy and the sell terminal of the haul', () => {
+    const s = line('Scrap', 0, 2)
+    expect(s.buyTerminalId).toBe(1)
+    expect(s.sellTerminalId).toBe(3)
+  })
+
+  it('stores the terminal of the new stop when a reminder moves, and clears it on the way back', () => {
+    let s: TripState = toggleBought(INITIAL_TRIP, line('Scrap', 0, 2))
+    s = depart(s, N)
+    const moved = moveReminder(s, '0:1:2', 3, 3500, 4)
+    expect(moved.bought[0]).toMatchObject({ sellAt: 3, unitSellAt: 3500, sellTerminalIdAt: 4 })
+    expect(sellTerminalOf(moved.bought[0])).toBe(4)
+    const back = moveReminder(moved, '0:1:2', 2, 3600, 3)
+    expect(back.bought[0]).not.toHaveProperty('sellTerminalIdAt')
+    expect(sellTerminalOf(back.bought[0])).toBe(3)
+  })
+
+  it('has no terminal for an old line, which then goes to the first part', () => {
+    const old: BoughtLine = { ...line('Scrap', 0, 2) }
+    delete old.buyTerminalId
+    delete old.sellTerminalId
+    expect(sellTerminalOf(old)).toBeUndefined()
   })
 })

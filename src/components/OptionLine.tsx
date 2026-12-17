@@ -1,15 +1,17 @@
 import { useId, useState, type ReactNode } from 'react'
 import type { ElevatorCap, Haul, StopoverLeg } from '../calc'
+import type { Location } from '../domain/locations'
 import type { Terminal } from '../domain/types'
 import { formatAgeDays, formatInt, formatPercent, formatSigned } from '../lib/format'
 import { activeWarnings, describeWarning, reportedSummary } from '../lib/inventoryText'
-import { shortName } from '../lib/terminalNames'
+import { stopName } from '../lib/terminalNames'
 import { Badges, MAX_COLLAPSED_BADGES, haulBadges } from './Badges'
 
 interface OptionLineProps {
   haul: Haul
   terminalById: Map<number, Terminal>
-  stops: number[]
+  locationByKey: Map<string, Location>
+  stops: string[]
   freeScu: number
   /** Selected minimum box size (for the "unused SCU" hint). */
   minBox: number
@@ -134,6 +136,7 @@ function LineTag({
 export function OptionLine({
   haul,
   terminalById,
+  locationByKey,
   stops,
   freeScu,
   minBox,
@@ -146,7 +149,7 @@ export function OptionLine({
   // Details are independent of "bought": per line, UI state only, all lines start closed.
   const expanded = open
   const detailsId = useId()
-  const sellName = shortName(terminalById.get(stops[haul.to]), stops[haul.to])
+  const sellName = stopName(stops[haul.to], haul.sellTerminalId, terminalById, locationByKey)
   const badges = haulBadges(haul)
   const reported = reportedSummary(haul)
   const verdict = stopoverVerdict(haul)

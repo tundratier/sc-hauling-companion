@@ -179,11 +179,12 @@ export function generateCandidates(
   const ship = shipSizes ?? STD_BOX_SIZES
 
   for (let i = 0; i < stops.length - 1; i++) {
-    const buyTerminal = data.terminalById.get(stops[i])
     const buyOffers = data.buyOffers.get(stops[i])
     if (!buyOffers) continue
 
     for (const buy of buyOffers) {
+      // the terminal of the location's best offer: box sizes and the elevator cap are its own
+      const buyTerminal = data.terminalById.get(buy.terminalId)
       const commodity = data.commodityById.get(buy.commodityId)
       if (!commodity || commodity.isRaw || !commodity.isAvailableLive) continue
 
@@ -202,7 +203,7 @@ export function generateCandidates(
         const sellAge = ageDays(sell, nowSec)
 
         const boxSizesUnknown = buy.containerSizes.length === 0 || sell.containerSizes.length === 0
-        const sellTerminal = data.terminalById.get(stops[j])
+        const sellTerminal = data.terminalById.get(sell.terminalId)
         const { usable, boxSizes, plain } = allowedBoxes(
           buy,
           sell,
@@ -262,6 +263,8 @@ export function generateCandidates(
           skips: j - i - 1,
           buyOffer: buy,
           sellOffer: sell,
+          buyTerminalId: buy.terminalId,
+          sellTerminalId: sell.terminalId,
           unitBuy: buy.priceBuy,
           unitSell: sell.priceSell,
           margin,

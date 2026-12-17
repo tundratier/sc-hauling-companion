@@ -9,13 +9,14 @@ import {
   makeData,
   makeInput,
   sellOffer,
+  stationKey,
   terminal,
 } from '../../test-utils/calcFixtures'
 import type { Terminal } from '../../domain/types'
-import { buildMapIndexes, candidateTerminals, suggestStops } from '.'
+import { locationKeyOf } from '../../domain/locations'
+import { buildMapIndexes, candidateLocations, suggestStops } from '.'
 import {
   DEFAULT_SUGGEST_OPTIONS,
-  type AcceptedStop,
   normalizeSuggestOptions,
   type SuggestOptions,
   type SuggestOutcome,
@@ -40,8 +41,9 @@ interface Scenario {
   d?: Parameters<typeof testMap>[1]
   terminals?: Terminal[]
   offers: Offers
+  /** Ids of the default fixture terminals (each its own station); the search gets their keys. */
   fixed: number[]
-  accepted?: AcceptedStop[]
+  accepted?: { terminalId: number; afterFixed: number }[]
   options?: Partial<SuggestOptions>
   dismissed?: number[]
   calc?: Partial<Omit<CalcInput, 'stops'>>
@@ -56,16 +58,24 @@ function run(s: Scenario): SuggestOutcome {
   const terminals = s.terminals ?? s.nodes.flatMap((n) => n.terminals).map((id) => terminal(id))
   const map = buildMapIndexes(testMap(s.nodes, s.d))
   const data = makeData({ commodities, terminals, offers: s.offers })
+  // the location key of a fixture terminal id: its own station, or what the test made it
+  const keyOf = (id: number) => {
+    const t = terminals.find((x) => x.id === id)
+    return t ? locationKeyOf(t) : stationKey(id)
+  }
   return suggestStops(
     {
-      fixed: s.fixed,
-      accepted: s.accepted,
+      fixed: s.fixed.map(keyOf),
+      accepted: s.accepted?.map((a) => ({
+        locationKey: keyOf(a.terminalId),
+        afterFixed: a.afterFixed,
+      })),
       calc: { ...calcBase, ...s.calc },
       options: { ...OPTS, ...s.options },
-      dismissed: s.dismissed ?? [],
+      dismissed: (s.dismissed ?? []).map(keyOf),
       nowSec: NOW,
     },
-    { terminals, data, map },
+    { data, map },
   )
 }
 
@@ -73,7 +83,9 @@ const ok = (outcome: SuggestOutcome): SuggestResult => {
   if (outcome.kind !== 'ok') throw new Error(`expected a suggestion, got ${outcome.kind}`)
   return outcome.result
 }
-const stopIds = (outcome: SuggestOutcome) => ok(outcome).stops.map((s) => s.terminalId)
+/** The id of a default fixture terminal from its location key. */
+const idOf = (key: string) => Number(key.split(':')[1])
+const stopIds = (outcome: SuggestOutcome) => ok(outcome).stops.map((s) => idOf(s.locationKey))
 
 // A (t1) at 0 and B (t2) at 100 are fixed; X (t3) at 50 buys Quartz that B buys.
 const A: TestNode = { id: 'station:A', x: 0, terminals: [1] }
@@ -86,15 +98,20 @@ describe('suggestStops: the basic suggestion', () => {
     const outcome = run({ nodes: [A, X, B], offers: quartzXtoB, fixed: [1, 2] })
     const r = ok(outcome)
     expect(r.stops).toHaveLength(1)
-    expect(r.stops[0]).toMatchObject({ terminalId: 3, gapIndex: 0, position: 0, routeIndex: 1 })
+    expect(r.stops[0]).toMatchObject({
+      locationKey: 'station:3',
+      gapIndex: 0,
+      position: 0,
+      routeIndex: 1,
+    })
     expect(r.profitBefore).toBe(0)
     expect(r.profitAfter).toBe(500)
-    expect(r.route).toEqual([1, 3, 2])
+    expect(r.route.map(idOf)).toEqual([1, 3, 2])
     expect(r.distanceBefore).toBe(100)
     expect(r.distanceAfter).toBe(100)
     expect(r.legs).toEqual([{ from: 1, to: 2, commodityName: 'Quartz', profit: 500 }])
     expect(r.stops[0].role).toEqual({
-      buy: { commodityName: 'Quartz', toTerminalId: 2, toIndex: 2 },
+      buy: { commodityName: 'Quartz', toLocationKey: 'station:2', toIndex: 2 },
     })
     expect(r.bestFound).toBe(false)
   })
@@ -107,7 +124,7 @@ describe('suggestStops: the basic suggestion', () => {
       fixed: [1, 2],
     })
     expect(ok(outcome).stops[0].role).toEqual({
-      sell: { commodityName: 'Waste', fromTerminalId: 1, fromIndex: 0 },
+      sell: { commodityName: 'Waste', fromLocationKey: 'station:1', fromIndex: 0 },
     })
   })
 
@@ -337,7 +354,11 @@ describe('limits', () => {
 
 describe('candidates', () => {
   it('never suggests a city terminal', () => {
-    const terminals = [terminal(1), terminal(2), terminal(3, { cityName: 'Area 18' })]
+    const terminals = [
+      terminal(1),
+      terminal(2),
+      terminal(3, { idSpaceStation: 0, idCity: 3, cityName: 'Area 18' }),
+    ]
     expect(run({ nodes: [A, X, B], terminals, offers: quartzXtoB, fixed: [1, 2] }).kind).toBe(
       'none',
     )
@@ -368,12 +389,15 @@ describe('candidates', () => {
       terminals,
       offers: [buyOffer(1, 3, 100)],
     })
-    expect(candidateTerminals(terminals, [1, 2], [], map, data)).toEqual([])
+    const keys = (ids: number[]) => ids.map(stationKey)
+    const candidates = (d: typeof data, route: number[]) =>
+      candidateLocations(d.locations, keys(route), [], map, d).map((l) => l.key)
+    expect(candidates(data, [1, 2])).toEqual([])
     const ok2 = makeData({ commodities, terminals, offers: [buyOffer(1, 3, 100)] })
-    expect(candidateTerminals(terminals, [1, 2], [], map, ok2).map((t) => t.id)).toEqual([3])
-    expect(candidateTerminals(terminals, [1, 3], [], map, ok2)).toEqual([])
+    expect(candidates(ok2, [1, 2])).toEqual(['station:3'])
+    expect(candidates(ok2, [1, 3])).toEqual([])
     const sellOnly = makeData({ commodities, terminals, offers: [sellOffer(1, 3, 100)] })
-    expect(candidateTerminals(terminals, [1, 2], [], map, sellOnly).map((t) => t.id)).toEqual([3])
+    expect(candidates(sellOnly, [1, 2])).toEqual(['station:3'])
   })
 
   it('cannot insert into a gap whose fixed stop has no map node', () => {
@@ -418,16 +442,16 @@ describe('trades that span a fixed stop', () => {
       fixed: [1, 2, 5],
     })
     const r = ok(out)
-    expect(r.route).toEqual([1, 3, 2, 4, 5])
-    expect(r.stops.map((s) => [s.terminalId, s.gapIndex, s.position])).toEqual([
+    expect(r.route.map(idOf)).toEqual([1, 3, 2, 4, 5])
+    expect(r.stops.map((s) => [idOf(s.locationKey), s.gapIndex, s.position])).toEqual([
       [3, 0, 0],
       [4, 1, 0],
     ])
     expect(r.legs).toEqual([{ from: 1, to: 3, commodityName: 'Quartz', profit: 800 }])
     expect(r.profitBefore).toBe(0)
     expect(r.profitAfter).toBe(800)
-    expect(r.stops[0].role.buy).toMatchObject({ toTerminalId: 4, toIndex: 3 })
-    expect(r.stops[1].role.sell).toMatchObject({ fromTerminalId: 3, fromIndex: 1 })
+    expect(r.stops[0].role.buy).toMatchObject({ toLocationKey: 'station:4', toIndex: 3 })
+    expect(r.stops[1].role.sell).toMatchObject({ fromLocationKey: 'station:3', fromIndex: 1 })
   })
 })
 
@@ -451,7 +475,7 @@ describe('unused dynamic stops are dropped', () => {
     })
     // Z → B (50) is part of no better chain than X → B (500): Z is on no leg
     expect(stopIds(out)).toEqual([3])
-    expect(ok(out).route).toEqual([1, 3, 2])
+    expect(ok(out).route.map(idOf)).toEqual([1, 3, 2])
   })
 })
 
@@ -523,14 +547,14 @@ describe('search budget', () => {
     const data = makeData({ commodities, terminals, offers })
     const outcome = suggestStops(
       {
-        fixed: [1, 2, 3, 4],
+        fixed: [1, 2, 3, 4].map(stationKey),
         calc: calcBase,
         options: { ...OPTS, total: 8 },
         dismissed: [],
         nowSec: NOW,
         budgetMs: -1, // exhausted at the first clock check
       },
-      { terminals, data, map },
+      { data, map },
     )
     expect(
       outcome.kind === 'ok'
@@ -563,7 +587,7 @@ describe('pairProfits', () => {
       { ...calcBase, options: { ...DEFAULT_CALC_OPTIONS, maxPriceAgeDays: 7 } },
     ]) {
       const ids = [1, 2, 3, 4]
-      const pp = pairProfits(ids, calc, data, NOW)
+      const pp = pairProfits(ids.map(stationKey), calc, data, NOW)
       for (let a = 0; a < 4; a++) {
         for (let b = 0; b < 4; b++) {
           if (a === b) continue
@@ -585,7 +609,7 @@ describe('pairProfits', () => {
       terminals: [terminal(1), terminal(2)],
       offers: quartzXtoB,
     })
-    const pp = pairProfits([1, 2], { ...calcBase, freeScu: 0 }, data, NOW)
+    const pp = pairProfits([stationKey(1), stationKey(2)], { ...calcBase, freeScu: 0 }, data, NOW)
     expect([...pp.profit]).toEqual([0, 0, 0, 0])
   })
 })
@@ -620,7 +644,7 @@ describe('accepted dynamic stops (§6.7, revision 13)', () => {
     buyOffer(2, 4, 100),
     sellOffer(2, 2, 150),
   ]
-  const acceptedX1: AcceptedStop[] = [{ terminalId: 3, afterFixed: 0 }]
+  const acceptedX1 = [{ terminalId: 3, afterFixed: 0 }]
 
   it('counts towards the per-gap limit: a full gap gets no more stops', () => {
     // fixed A, B with X1 accepted; X2 would add Waste X2 → B, but the gap holds 1 already
@@ -640,7 +664,7 @@ describe('accepted dynamic stops (§6.7, revision 13)', () => {
       options: { perGap: 2 },
     })
     expect(stopIds(room)).toEqual([4])
-    expect(ok(room).route).toEqual([1, 3, 4, 2])
+    expect(ok(room).route.map(idOf)).toEqual([1, 3, 4, 2])
     expect(ok(room).origins).toEqual(['fixed', 'dynamic', 'dynamic', 'fixed'])
     expect(ok(room).stops[0]).toMatchObject({
       gapIndex: 0,
@@ -699,9 +723,9 @@ describe('accepted dynamic stops (§6.7, revision 13)', () => {
       accepted: acceptedX1,
       options: { perGap: 2 },
     })
-    expect(ok(out).route).toEqual([1, 3, 4, 2])
+    expect(ok(out).route.map(idOf)).toEqual([1, 3, 4, 2])
     expect(ok(out).origins).toEqual(['fixed', 'dynamic', 'dynamic', 'fixed'])
-    expect(ok(out).stops.map((s) => s.terminalId)).toEqual([4]) // the accepted one is not "suggested"
+    expect(ok(out).stops.map((s) => idOf(s.locationKey))).toEqual([4]) // the accepted one is not "suggested"
   })
 
   it('may place a new stop before the accepted stop of the same gap', () => {
@@ -713,8 +737,8 @@ describe('accepted dynamic stops (§6.7, revision 13)', () => {
       accepted: [{ terminalId: 4, afterFixed: 0 }],
       options: { perGap: 2 },
     })
-    expect(ok(out).route).toEqual([1, 3, 4, 2])
-    expect(ok(out).stops[0]).toMatchObject({ terminalId: 3, insertAt: 1 })
+    expect(ok(out).route.map(idOf)).toEqual([1, 3, 4, 2])
+    expect(ok(out).stops[0]).toMatchObject({ locationKey: 'station:3', insertAt: 1 })
   })
 
   it('counts towards the detour of its gap', () => {
@@ -761,13 +785,13 @@ describe('accepted dynamic stops (§6.7, revision 13)', () => {
     })
     // the gap itself is empty: X2 may still be suggested (Waste X2 → B) with 2 of 4 used
     expect(stopIds(free)).toEqual([4])
-    expect(ok(free).route).toEqual([1, 4, 2, 3])
+    expect(ok(free).route.map(idOf)).toEqual([1, 4, 2, 3])
   })
 
   it('recomputing after accepting every suggestion with default options finds nothing more', () => {
     const first = ok(run({ nodes: [A, x1, x2, B], offers: chain, fixed: [1, 2] }))
-    const accepted: AcceptedStop[] = first.stops.map((s) => ({
-      terminalId: s.terminalId,
+    const accepted = first.stops.map((s) => ({
+      terminalId: idOf(s.locationKey),
       afterFixed: s.gapIndex,
     }))
     expect(accepted).toHaveLength(1)
@@ -808,13 +832,12 @@ describe('elevator caps and stock filter reach the search (revision 14)', () => 
     buyOffer(1, 3, 100, { containerSizes: [32] }),
     sellOffer(1, 2, 150, { containerSizes: [32] }),
   ]
-  const stations = (over: Partial<Terminal> = {}) =>
-    [1, 2, 3].map((id) => terminal(id, { idSpaceStation: 1, ...over }))
+  const stations = (over: Partial<Terminal> = {}) => [1, 2, 3].map((id) => terminal(id, over))
 
   it('does not suggest an outpost whose trade needs 32 SCU boxes', () => {
     const terminals = [
-      terminal(1, { idSpaceStation: 1 }),
-      terminal(2, { idSpaceStation: 1 }),
+      terminal(1),
+      terminal(2),
       terminal(3, { idSpaceStation: 0, idCity: 0, outpostName: 'Outpost' }),
     ]
     expect(
@@ -919,6 +942,79 @@ describe('safe loading only (§6.8)', () => {
     const r = ok(
       run({ ...base, terminals, options: { safeLoadingOnly: true }, offers: quartzXtoB }),
     )
-    expect(r.route).toEqual([1, 3, 2])
+    expect(r.route.map(idOf)).toEqual([1, 3, 2])
+  })
+})
+
+describe('locations are the candidates (SPEC §6.7, §6.9)', () => {
+  // X is an outpost location with two terminals (3 and 5), B and A single stations
+  const outpost = (id: number) =>
+    terminal(id, { idSpaceStation: 0, idOutpost: 70, outpostName: 'Outpost' })
+
+  it('suggests the location once, whichever of its terminals has the offers', () => {
+    const terminals = [terminal(1), terminal(2), outpost(3), outpost(5)]
+    const r = ok(
+      run({
+        nodes: [A, X, B],
+        terminals,
+        offers: [buyOffer(1, 5, 100), sellOffer(1, 2, 150)],
+        fixed: [1, 2],
+      }),
+    )
+    expect(r.stops.map((s) => s.locationKey)).toEqual(['outpost:70'])
+    expect(r.route).toEqual([stationKey(1), 'outpost:70', stationKey(2)])
+  })
+
+  it('takes the map node of the first terminal that has one', () => {
+    // terminal 3 is not on the map, terminal 5 sits on X: the location is still positioned
+    const terminals = [terminal(1), terminal(2), outpost(3), outpost(5)]
+    const nodes: TestNode[] = [A, { ...X, terminals: [5] }, B]
+    const r = ok(
+      run({ nodes, terminals, offers: [buyOffer(1, 3, 100), sellOffer(1, 2, 150)], fixed: [1, 2] }),
+    )
+    expect(r.stops[0].locationKey).toBe('outpost:70')
+  })
+
+  it('never suggests a location that is a stop of the route, even through its other terminal', () => {
+    const terminals = [terminal(1), outpost(3), outpost(5)]
+    // the route is A → the outpost location (terminal 3); terminal 5 is the same stop
+    const r = run({
+      nodes: [A, X],
+      terminals,
+      offers: [buyOffer(1, 5, 100), sellOffer(1, 3, 150)],
+      fixed: [1, 3],
+    })
+    expect(r.kind).toBe('none')
+  })
+
+  it('never suggests a city location, whatever its terminals are called', () => {
+    const city = (id: number) => terminal(id, { idSpaceStation: 0, idCity: 9, cityName: '' })
+    const terminals = [terminal(1), terminal(2), city(3), city(5)]
+    expect(run({ nodes: [A, X, B], terminals, offers: quartzXtoB, fixed: [1, 2] }).kind).toBe(
+      'none',
+    )
+  })
+
+  it('counts a location with two terminals as one stop in the per-group limit', () => {
+    const terminals = [terminal(1), terminal(2), outpost(3), outpost(5), terminal(4)]
+    const nodes: TestNode[] = [
+      A,
+      { ...X, terminals: [3, 5] },
+      B,
+      { id: 'station:Y', x: 60, terminals: [4], group: 'g1' },
+    ]
+    // one planetary group could hold only one dynamic stop; both X (two terminals) and Y trade
+    const offers: Offers = [
+      buyOffer(1, 3, 100),
+      sellOffer(1, 2, 150),
+      buyOffer(2, 5, 100),
+      sellOffer(2, 2, 140),
+    ]
+    const r = ok(
+      run({ nodes, terminals, offers, fixed: [1, 2], options: { perGap: 2, perGroup: 1 } }),
+    )
+    // both goods come from the one location X: it is one stop
+    expect(r.stops).toHaveLength(1)
+    expect(r.profitAfter).toBeGreaterThan(r.profitBefore)
   })
 })

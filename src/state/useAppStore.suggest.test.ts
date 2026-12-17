@@ -8,44 +8,44 @@ const s = () => useAppStore.getState()
 beforeEach(() => {
   localStorage.clear()
   useAppStore.setState(useAppStore.getInitialState(), true)
-  useAppStore.setState({ stops: [10, 11, 12], origins: [] })
+  useAppStore.setState({ stops: ['L10', 'L11', 'L12'], origins: [] })
 })
 
 describe('accepting suggested stops', () => {
   it('inserts a stop as a normal stop at its position', () => {
-    s().insertStop(1, 99)
-    expect(s().stops).toEqual([10, 99, 11, 12])
-    s().insertStop(0, 98)
-    s().insertStop(100, 97) // clamped to the end
-    expect(s().stops).toEqual([98, 10, 99, 11, 12, 97])
+    s().insertStop(1, 'L99')
+    expect(s().stops).toEqual(['L10', 'L99', 'L11', 'L12'])
+    s().insertStop(0, 'L98')
+    s().insertStop(100, 'L97') // clamped to the end
+    expect(s().stops).toEqual(['L98', 'L10', 'L99', 'L11', 'L12', 'L97'])
   })
 
   it('replaces the whole list (add all) and respects the 10-stop limit', () => {
-    s().replaceStops([10, 20, 11, 30, 12], [])
-    expect(s().stops).toEqual([10, 20, 11, 30, 12])
+    s().replaceStops(['L10', 'L20', 'L11', 'L30', 'L12'], [])
+    expect(s().stops).toEqual(['L10', 'L20', 'L11', 'L30', 'L12'])
     s().replaceStops(
-      Array.from({ length: 11 }, (_, i) => i + 1),
+      Array.from({ length: 11 }, (_, i) => `L${i + 1}`),
       [],
     )
-    expect(s().stops).toEqual([10, 20, 11, 30, 12])
+    expect(s().stops).toEqual(['L10', 'L20', 'L11', 'L30', 'L12'])
   })
 
   it('does not insert beyond 10 stops', () => {
-    useAppStore.setState({ stops: Array.from({ length: 10 }, (_, i) => i + 1) })
-    s().insertStop(2, 99)
+    useAppStore.setState({ stops: Array.from({ length: 10 }, (_, i) => `L${i + 1}`) })
+    s().insertStop(2, 'L99')
     expect(s().stops).toHaveLength(10)
-    expect(s().stops).not.toContain(99)
+    expect(s().stops).not.toContain('L99')
   })
 
   it('resets trip progress like every route edit, but not when nothing changes', () => {
     s().departStop()
     expect(s().trip.currentStop).toBe(1)
-    s().replaceStops([10, 11, 12], [])
+    s().replaceStops(['L10', 'L11', 'L12'], [])
     expect(s().trip.currentStop).toBe(1)
-    s().insertStop(1, 99)
+    s().insertStop(1, 'L99')
     expect(s().trip).toEqual(INITIAL_TRIP)
     s().departStop()
-    s().replaceStops([1, 2], [])
+    s().replaceStops(['L1', 'L2'], [])
     expect(s().trip).toEqual(INITIAL_TRIP)
   })
 })
@@ -81,41 +81,41 @@ describe('stop origin (§6.7)', () => {
 
   it('marks typed stops fixed and accepted ones dynamic', () => {
     useAppStore.setState({ stops: [], origins: [] })
-    s().addStop(1)
-    s().addStop(2)
+    s().addStop('L1')
+    s().addStop('L2')
     expect(origins()).toEqual(['fixed', 'fixed'])
-    s().insertStop(1, 99)
-    expect(s().stops).toEqual([1, 99, 2])
+    s().insertStop(1, 'L99')
+    expect(s().stops).toEqual(['L1', 'L99', 'L2'])
     expect(origins()).toEqual(['fixed', 'dynamic', 'fixed'])
-    s().insertStop(1, 98, 'fixed')
+    s().insertStop(1, 'L98', 'fixed')
     expect(origins()).toEqual(['fixed', 'fixed', 'dynamic', 'fixed'])
   })
 
   it('add all keeps the given origins', () => {
-    s().replaceStops([10, 20, 11], ['fixed', 'dynamic', 'fixed'])
+    s().replaceStops(['L10', 'L20', 'L11'], ['fixed', 'dynamic', 'fixed'])
     expect(origins()).toEqual(['fixed', 'dynamic', 'fixed'])
     // a missing origin counts as fixed
-    s().replaceStops([10, 20, 11, 30], ['fixed', 'dynamic'])
+    s().replaceStops(['L10', 'L20', 'L11', 'L30'], ['fixed', 'dynamic'])
     expect(origins()).toEqual(['fixed', 'dynamic', 'fixed', 'fixed'])
   })
 
   it('travels with the stop on reorder, reverse and remove', () => {
-    s().replaceStops([1, 2, 3, 4], ['fixed', 'dynamic', 'fixed', 'dynamic'])
+    s().replaceStops(['L1', 'L2', 'L3', 'L4'], ['fixed', 'dynamic', 'fixed', 'dynamic'])
     s().moveStop(1, 3)
-    expect(s().stops).toEqual([1, 3, 4, 2])
+    expect(s().stops).toEqual(['L1', 'L3', 'L4', 'L2'])
     expect(origins()).toEqual(['fixed', 'fixed', 'dynamic', 'dynamic'])
     s().reverseStops()
-    expect(s().stops).toEqual([2, 4, 3, 1])
+    expect(s().stops).toEqual(['L2', 'L4', 'L3', 'L1'])
     expect(origins()).toEqual(['dynamic', 'dynamic', 'fixed', 'fixed'])
     s().removeStop(0)
-    expect(s().stops).toEqual([4, 3, 1])
+    expect(s().stops).toEqual(['L4', 'L3', 'L1'])
     expect(origins()).toEqual(['dynamic', 'fixed', 'fixed'])
     s().clearStops()
     expect(origins()).toEqual([])
   })
 
   it('is persisted with the route', () => {
-    s().replaceStops([1, 2, 3], ['fixed', 'dynamic', 'fixed'])
+    s().replaceStops(['L1', 'L2', 'L3'], ['fixed', 'dynamic', 'fixed'])
     const saved = JSON.parse(localStorage.getItem(STORAGE_KEY) ?? '{}')
     expect(saved.state.origins).toEqual(['fixed', 'dynamic', 'fixed'])
   })
@@ -123,10 +123,10 @@ describe('stop origin (§6.7)', () => {
   it('migrates saved state without origins to all fixed', async () => {
     localStorage.setItem(
       STORAGE_KEY,
-      JSON.stringify({ state: { stops: [5, 6, 7], freeScu: 20 }, version: 1 }),
+      JSON.stringify({ state: { stops: ['L5', 'L6', 'L7'], freeScu: 20 }, version: 1 }),
     )
     await useAppStore.persist.rehydrate()
-    expect(s().stops).toEqual([5, 6, 7])
+    expect(s().stops).toEqual(['L5', 'L6', 'L7'])
     expect(origins()).toEqual(['fixed', 'fixed', 'fixed'])
     expect(s().freeScu).toBe(20)
   })
@@ -135,7 +135,7 @@ describe('stop origin (§6.7)', () => {
     localStorage.setItem(
       STORAGE_KEY,
       JSON.stringify({
-        state: { stops: [5, 6], origins: ['dynamic', 'bogus', 'dynamic'] },
+        state: { stops: ['L5', 'L6'], origins: ['dynamic', 'bogus', 'dynamic'] },
         version: 1,
       }),
     )
@@ -144,7 +144,7 @@ describe('stop origin (§6.7)', () => {
   })
 
   it('completing the route clears the origins too', () => {
-    s().replaceStops([1, 2, 3], ['fixed', 'dynamic', 'fixed'])
+    s().replaceStops(['L1', 'L2', 'L3'], ['fixed', 'dynamic', 'fixed'])
     s().completeRoute()
     expect(s().stops).toEqual([])
     expect(origins()).toEqual([])
@@ -152,7 +152,7 @@ describe('stop origin (§6.7)', () => {
 
   it('a changed origin alone does not reset the trip', () => {
     s().departStop()
-    s().replaceStops([10, 11, 12], ['fixed', 'dynamic', 'fixed'])
+    s().replaceStops(['L10', 'L11', 'L12'], ['fixed', 'dynamic', 'fixed'])
     expect(s().trip.currentStop).toBe(1)
     expect(origins()).toEqual(['fixed', 'dynamic', 'fixed'])
   })
@@ -203,7 +203,10 @@ describe('small hangar and stock filter', () => {
   })
 
   it('loads saved state from before the options existed with both off', async () => {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify({ state: { stops: [1, 2] }, version: 1 }))
+    localStorage.setItem(
+      STORAGE_KEY,
+      JSON.stringify({ state: { stops: ['L1', 'L2'] }, version: 1 }),
+    )
     await useAppStore.persist.rehydrate()
     expect(s()).toMatchObject({ smallHangar: false, hideLowStock: false })
   })

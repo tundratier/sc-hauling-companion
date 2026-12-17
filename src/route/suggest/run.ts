@@ -1,4 +1,5 @@
 import { buildPriceIndexes, buildStaticIndexes } from '../../api/indexes'
+import { buildLocations } from '../../domain/locations'
 import type { Commodity, PriceOffer, Terminal } from '../../domain/types'
 import type { TerminalMapData } from '../../domain/terminalMap'
 import { buildMapIndexes } from './map'
@@ -12,15 +13,18 @@ export interface SuggestJob {
   commodities: Commodity[]
   offers: PriceOffer[]
   map: TerminalMapData
+  /** "Show unavailable terminals" (§7.4): which terminals the locations are made of. */
+  includeUnavailable: boolean
 }
 
 /** Build the lookup tables and search. Used by the worker and by the inline fallback. */
 export function runSuggest(job: SuggestJob): SuggestOutcome {
+  const locations = buildLocations(job.terminals, job.offers, job.includeUnavailable)
   return suggestStops(job.request, {
-    terminals: job.terminals,
     data: {
       ...buildStaticIndexes(job.commodities, job.terminals),
-      ...buildPriceIndexes(job.offers),
+      ...locations,
+      ...buildPriceIndexes(job.offers, locations),
     },
     map: buildMapIndexes(job.map),
   })

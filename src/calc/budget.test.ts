@@ -6,6 +6,7 @@ import {
   makeData,
   makeInput,
   sellOffer,
+  stationKey,
   terminal,
 } from '../test-utils/calcFixtures'
 import { calculate, generateCandidates } from '.'
@@ -90,10 +91,10 @@ describe('budget in the candidate generation', () => {
 
   it('combines with the elevator cap and the box range', () => {
     // outpost: 24 SCU boxes at most; range 4–32; 100 SCU free; 600/SCU buy → 30 SCU affordable → 28 with 4 SCU steps
-    const outpost = terminal(2, { idSpaceStation: 0, idCity: 0 })
+    const outpost = terminal(2, { idSpaceStation: 0, idCity: 0, idOutpost: 2 })
     const { hauls } = gen(
       18_000,
-      { freeScu: 100, boxRange: { min: 4, max: 32 } },
+      { freeScu: 100, boxRange: { min: 4, max: 32 }, stops: [stationKey(1), 'outpost:2'] },
       [buyOffer(1, 1, 600), sellOffer(1, 2, 900)],
       [terminal(1), outpost, terminal(3)],
     )
@@ -153,7 +154,7 @@ describe('budget in the profitable-stops pair profits', () => {
     })
     const input = makeInput({ stops: [1, 2], freeScu: 100 })
     const profit = (budget: number | null) =>
-      pairProfits([1, 2], { ...input, budget }, data, NOW).profit[1]
+      pairProfits([stationKey(1), stationKey(2)], { ...input, budget }, data, NOW).profit[1]
     expect(profit(null)).toBe(70_000)
     expect(profit(30_000)).toBe(21_000)
     expect(profit(500)).toBe(0) // not even one box

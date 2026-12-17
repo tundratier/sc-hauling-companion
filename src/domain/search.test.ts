@@ -3,7 +3,8 @@ import terminalsFixture from '../__fixtures__/terminals.json'
 import vehiclesFixture from '../__fixtures__/vehicles.json'
 import { mapTerminals, mapVehicles } from '../api/mappers'
 import { terminal } from '../test-utils/calcFixtures'
-import { normalize, searchTerminals, searchVehicles } from './search'
+import { buildLocations } from './locations'
+import { normalize, searchLocations, searchTerminals, searchVehicles } from './search'
 
 vi.spyOn(console, 'warn').mockImplementation(() => {})
 const terminals = mapTerminals(terminalsFixture.data)
@@ -137,5 +138,69 @@ describe('searchVehicles', () => {
       nameFull: `Ship ${i}`,
     }))
     expect(searchVehicles(many, 'ship')).toHaveLength(12)
+  })
+})
+
+describe('searchLocations (SPEC §6.9, §7.4)', () => {
+  const lorville = [
+    terminal(1, {
+      idSpaceStation: 0,
+      idCity: 5,
+      name: 'CBD Lorville',
+      nickname: 'CBD Lorville',
+      displayname: 'Lorville',
+      fullname: 'Commodity Shop - CBD Lorville',
+      code: 'CBDLOR',
+      cityName: 'Lorville',
+      planetName: 'Hurston',
+    }),
+    terminal(2, {
+      idSpaceStation: 0,
+      idCity: 5,
+      name: 'Admin - Lorville L19',
+      nickname: 'Lorville L19',
+      displayname: 'Lorville',
+      fullname: 'Commodity Shop - Admin - Lorville L19',
+      code: 'L19',
+      cityName: 'Lorville',
+      planetName: 'Hurston',
+    }),
+    terminal(3, { displayname: 'HUR-L1 Green Glade Station', nickname: 'HUR-L1', code: 'HURL1' }),
+  ]
+  const locations = buildLocations(lorville, null).locations
+  const keys = (q: string) => searchLocations(locations, q).map((l) => l.key)
+
+  it.each(['lorville', 'cbd', 'l19', 'cbd lorville', 'admin lorville', 'hurston cbd'])(
+    '"%s" finds the city once',
+    (query) => {
+      expect(keys(query)).toContain('city:5')
+      expect(keys(query).filter((k) => k === 'city:5')).toHaveLength(1)
+    },
+  )
+
+  it('matches tokens spread over the terminals of one location', () => {
+    // "cbd" is only in terminal 1, "l19" only in terminal 2
+    expect(keys('cbd l19')).toEqual(['city:5'])
+  })
+
+  it('gives one result for the whole location and still finds single-terminal ones', () => {
+    expect(keys('l1')).toEqual(expect.arrayContaining(['city:5', 'station:3']))
+    expect(keys('green glade')).toEqual(['station:3'])
+    expect(keys('zzzz')).toEqual([])
+    expect(keys('  ')).toEqual([])
+  })
+
+  it('ranks by the best of its terminals: an exact code or nickname first', () => {
+    // "l19" is the exact code of terminal 2, a word-start for nothing else
+    expect(keys('l19')[0]).toBe('city:5')
+    expect(keys('hurl1')[0]).toBe('station:3')
+  })
+
+  it('limits the number of results', () => {
+    const many = Array.from({ length: 20 }, (_, i) =>
+      terminal(100 + i, { displayname: `Outpost ${i}`, idSpaceStation: 100 + i }),
+    )
+    expect(searchLocations(buildLocations(many, null).locations, 'outpost')).toHaveLength(12)
+    expect(searchLocations(buildLocations(many, null).locations, 'outpost', 5)).toHaveLength(5)
   })
 })

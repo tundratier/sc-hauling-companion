@@ -5,7 +5,7 @@ import { UexError } from '../api/uexClient'
 import type { PriceOffer, Vehicle } from '../domain/types'
 import { useAppStore } from '../state/useAppStore'
 import { useDataStore } from '../state/useDataStore'
-import { buyOffer, commodity, sellOffer, terminal } from '../test-utils/calcFixtures'
+import { buyOffer, commodity, sellOffer, stationKey, terminal } from '../test-utils/calcFixtures'
 import { droppedLines, TradesView } from './TradesView'
 
 const nowSec = () => Math.floor(Date.now() / 1000)
@@ -41,7 +41,7 @@ function seed({
   boxMin = 1,
 }: Seed) {
   useAppStore.setState({
-    stops,
+    stops: stops.map(stationKey),
     vehicleId: ship ? 100 : null,
     freeScu: 46,
     boxMin,
@@ -595,18 +595,25 @@ describe('prices on the collapsed line', () => {
 })
 
 describe('elevator caps in the trade lines (criterion 19)', () => {
-  const makeOutpost = (id: number) =>
+  const makeOutpost = (id: number) => {
+    // the stop is the outpost's location now (`outpost:<id>`), not the station it was
+    useAppStore.setState((s) => ({
+      stops: s.stops.map((key) => (key === stationKey(id) ? `outpost:${id}` : key)),
+    }))
     useDataStore.setState((s) => ({
       staticData: s.staticData && {
         ...s.staticData,
         data: {
           ...s.staticData.data,
           terminals: s.staticData.data.terminals.map((t) =>
-            t.id === id ? { ...t, idSpaceStation: 0, idCity: 0, outpostName: 'Outpost' } : t,
+            t.id === id
+              ? { ...t, idSpaceStation: 0, idCity: 0, idOutpost: id, outpostName: 'Outpost' }
+              : t,
           ),
         },
       },
     }))
+  }
 
   it('names the limiting stop in the expanded line', async () => {
     seed({
