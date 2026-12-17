@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.6.0 - 2026-12-17
+
+### Features
+
+- One stop per city, station or outpost
+
 ## 1.5.0 - 2026-11-17
 
 ### Features
