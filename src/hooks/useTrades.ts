@@ -1,4 +1,5 @@
 import { useMemo } from 'react'
+import { useLocations } from './useLocations'
 import { buildPriceIndexes, buildStaticIndexes } from '../api/indexes'
 import { calculate, EMPTY_RESULT, type CalcData, type CalcInput, type CalcResult } from '../calc'
 import type { Vehicle } from '../domain/types'
@@ -73,13 +74,15 @@ export function useTrades(): Trades {
   const { calc, vehicle } = useCalcSettings()
   const input = useMemo<CalcInput>(() => ({ stops, ...calc }), [stops, calc])
 
+  const locations = useLocations()
   const indexes = useMemo(() => {
-    if (!staticData || !prices) return null
+    if (!staticData || !prices || !locations) return null
     return {
       ...buildStaticIndexes(staticData.commodities, staticData.terminals),
-      ...buildPriceIndexes(prices.offers),
+      ...locations,
+      ...buildPriceIndexes(prices.offers, locations),
     }
-  }, [staticData, prices])
+  }, [staticData, prices, locations])
 
   const nowSec = Math.floor(now / 1000)
   const result = useMemo(

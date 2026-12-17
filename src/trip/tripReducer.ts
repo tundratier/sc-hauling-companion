@@ -20,6 +20,15 @@ export interface BoughtLine {
   /** Position in the stop's ranked list when it was marked (to keep it in place later). */
   rank: number
   /**
+   * The terminal the line was bought at and the one that buys it from the player (§6.9, §7.6):
+   * at a location with several terminals they say which part of the card the line belongs to.
+   * Absent on lines persisted before revision 19 (they go to the first part).
+   */
+  buyTerminalId?: number
+  sellTerminalId?: number
+  /** The terminal of the sell offer at `sellAt`; set together with `sellAt`. */
+  sellTerminalIdAt?: number
+  /**
    * "Can't sell all?" (§7.6): the reminder was moved to this stop. Absent on lines that were
    * never moved (and on lines persisted before the feature existed). `sellStop` stays as marked.
    */
@@ -53,6 +62,8 @@ export function snapshotOf(haul: Haul, rank: number): BoughtLine {
     boxSizes: haul.boxSizes,
     illegal: haul.flags.illegal,
     rank,
+    buyTerminalId: haul.buyOffer.terminalId,
+    sellTerminalId: haul.sellOffer.terminalId,
   }
 }
 
@@ -60,6 +71,10 @@ export const isDeparted = (state: TripState, stop: number): boolean => stop < st
 
 /** Where the line is sold: the stop it was moved to, else the one it was marked for. */
 export const sellStopOf = (line: BoughtLine): number => line.sellAt ?? line.sellStop
+
+/** The terminal that buys the line at its effective sell stop (snapshot); undefined for old lines. */
+export const sellTerminalOf = (line: BoughtLine): number | undefined =>
+  line.sellAt !== undefined ? line.sellTerminalIdAt : line.sellTerminalId
 
 /** Sell price per SCU at the effective sell stop (snapshot). */
 export const unitSellOf = (line: BoughtLine): number => line.unitSellAt ?? line.unitSell
@@ -79,6 +94,7 @@ export function moveReminder(
   key: string,
   stop: number,
   unitSell: number,
+  terminalId?: number,
 ): TripState {
   const line = state.bought.find((b) => b.key === key)
   if (!line || !isDeparted(state, line.buyStop) || isDeparted(state, sellStopOf(line))) return state
@@ -87,12 +103,17 @@ export function moveReminder(
   const moved: BoughtLine =
     stop === line.sellStop
       ? omitMove(line)
-      : { ...line, sellAt: stop, unitSellAt: Number.isFinite(unitSell) ? unitSell : line.unitSell }
+      : {
+          ...line,
+          sellAt: stop,
+          unitSellAt: Number.isFinite(unitSell) ? unitSell : line.unitSell,
+          sellTerminalIdAt: terminalId,
+        }
   return { ...state, bought: state.bought.map((b) => (b.key === key ? moved : b)) }
 }
 
 function omitMove(line: BoughtLine): BoughtLine {
-  const { sellAt: _sellAt, unitSellAt: _unitSellAt, ...rest } = line
+  const { sellAt: _sellAt, unitSellAt: _unitSellAt, sellTerminalIdAt: _terminal, ...rest } = line
   return rest
 }
 
@@ -177,7 +198,7 @@ export function summaryText(state: TripState, stop: number): string {
 }
 
 /** Whether two route stop lists are the same (a trip resets when they differ). */
-export const sameRoute = (a: readonly number[], b: readonly number[]): boolean =>
+export const sameRoute = (a: readonly string[], b: readonly string[]): boolean =>
   a.length === b.length && a.every((id, i) => id === b[i])
 
 /** A trip is "in progress" once a stop was departed or anything was marked. */

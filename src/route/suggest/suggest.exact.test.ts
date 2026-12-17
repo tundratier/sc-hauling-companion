@@ -8,6 +8,7 @@ import {
   makeData,
   makeInput,
   sellOffer,
+  stationKey,
   terminal,
 } from '../../test-utils/calcFixtures'
 import { buildMapIndexes, suggestStops, type SuggestOptions } from '.'
@@ -104,7 +105,7 @@ describe('suggestStops is exact on small random instances', () => {
     const data = makeData({ commodities, terminals, offers: inst.offers })
     const { options } = inst
 
-    const profitOf = (route: number[]) => {
+    const profitOf = (route: (string | number)[]) => {
       const { hauls } = generateCandidates(makeInput({ ...calc, stops: route }), data, NOW)
       const best = new Map<string, number>()
       for (const h of hauls) {
@@ -175,8 +176,8 @@ describe('suggestStops is exact on small random instances', () => {
     walk(0, [])
 
     const outcome = suggestStops(
-      { fixed: inst.fixed, calc, options, dismissed: [], nowSec: NOW },
-      { terminals, data, map },
+      { fixed: inst.fixed.map(stationKey), calc, options, dismissed: [], nowSec: NOW },
+      { data, map },
     )
     if (best > base) {
       expect(outcome.kind).toBe('ok')
@@ -213,7 +214,7 @@ describe('suggestStops is exact with accepted dynamic stops already in the route
     const { options } = inst
     const pool = inst.pool.filter((t) => t !== acceptedTerminal)
 
-    const profitOf = (route: number[]) => {
+    const profitOf = (route: (string | number)[]) => {
       const { hauls } = generateCandidates(makeInput({ ...calc, stops: route }), data, NOW)
       const best = new Map<string, number>()
       for (const h of hauls) {
@@ -320,14 +321,14 @@ describe('suggestStops is exact with accepted dynamic stops already in the route
 
     const outcome = suggestStops(
       {
-        fixed: inst.fixed,
-        accepted: [{ terminalId: acceptedTerminal, afterFixed: acceptedAfter }],
+        fixed: inst.fixed.map(stationKey),
+        accepted: [{ locationKey: stationKey(acceptedTerminal), afterFixed: acceptedAfter }],
         calc,
         options,
         dismissed: [],
         nowSec: NOW,
       },
-      { terminals, data, map },
+      { data, map },
     )
     if (best > base) {
       expect(outcome.kind).toBe('ok')
@@ -336,7 +337,7 @@ describe('suggestStops is exact with accepted dynamic stops already in the route
         expect(outcome.result.profitAfter).toBe(best)
         expect(outcome.result.profitBefore).toBe(base)
         expect(profitOf(outcome.result.route)).toBe(best)
-        expect(outcome.result.route).toContain(acceptedTerminal)
+        expect(outcome.result.route).toContain(stationKey(acceptedTerminal))
         expect(outcome.result.stops.length + 1).toBeLessThanOrEqual(options.total)
       }
     } else {

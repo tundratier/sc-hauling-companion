@@ -12,6 +12,8 @@ export interface SellOption {
   deltaVsBuy: number
   /** Reported demand warning at that stop, if any (information only). */
   demand: 'noDemand' | 'lowDemand' | null
+  /** The terminal at that stop that buys it (the part of the card the reminder moves to). */
+  terminalId: number | undefined
   /** The stop the reminder was originally marked for (the way back). */
   original: boolean
 }
@@ -27,7 +29,7 @@ export interface SellOption {
 export function sellOptions(
   state: TripState,
   line: BoughtLine,
-  stops: readonly number[],
+  stops: readonly string[],
   data: CalcData,
   opts: { nowSec: number; maxPriceAgeDays: number | null },
 ): SellOption[] {
@@ -47,6 +49,7 @@ export function sellOptions(
     const unitSell = usable && offer ? offer.priceSell : line.unitSell
     out.push({
       stop,
+      terminalId: usable && offer ? offer.terminalId : line.sellTerminalId,
       unitSell,
       deltaVsBuy: unitSell - line.unitBuy,
       demand:

@@ -45,6 +45,7 @@ export function useSuggestions(): SuggestionState {
   const forRoute = useSuggestUi((s) => s.forRoute)
   const { calc } = useCalcSettings()
   const staticData = useDataStore((s) => s.staticData)
+  const includeUnavailable = useAppStore((s) => s.showUnavailableTerminals)
   const prices = useDataStore((s) => s.prices)
   const pricesStatus = useDataStore((s) => s.pricesStatus)
   const ensurePrices = useDataStore((s) => s.ensurePrices)
@@ -100,7 +101,17 @@ export function useSuggestions(): SuggestionState {
   const signature = useMemo(
     () => ({}),
     // oxlint-disable-next-line react/exhaustive-deps
-    [fixed, accepted, calc, options, dismissed, readyMap, readyData, readyOffers],
+    [
+      fixed,
+      accepted,
+      calc,
+      options,
+      dismissed,
+      readyMap,
+      readyData,
+      readyOffers,
+      includeUnavailable,
+    ],
   )
 
   // The search itself: debounced, latest request only.
@@ -123,6 +134,7 @@ export function useSuggestions(): SuggestionState {
           commodities: ready.terminals.commodities,
           offers: ready.offers,
           map: ready.map.data,
+          includeUnavailable,
         })
         .then((result) => {
           if (cancelled || result === null) return

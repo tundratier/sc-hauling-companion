@@ -4,8 +4,8 @@ import type { CalcData, CalcInput } from './types'
 
 /** Best haul between every ordered pair of terminals. */
 export interface PairProfits {
-  /** Terminal ids; row/column order of the matrices. */
-  ids: number[]
+  /** Location keys; row/column order of the matrices. */
+  ids: string[]
   /** `profit[a * n + b]`: best haul profit buying at ids[a] and selling at ids[b] (0 = none). */
   profit: Float64Array
   /** `commodity[a * n + b]`: commodity id of that best haul, 0 when there is none. */
@@ -19,7 +19,7 @@ export interface PairProfits {
  * does not depend on any route: a haul only depends on where it is bought and sold.
  */
 export function pairProfits(
-  ids: number[],
+  ids: string[],
   input: Pick<
     CalcInput,
     'freeScu' | 'shipBoxSizes' | 'boxRange' | 'smallHangar' | 'budget' | 'options'
@@ -36,10 +36,10 @@ export function pairProfits(
     input.shipBoxSizes && input.shipBoxSizes.length > 0 ? input.shipBoxSizes : STD_BOX_SIZES
 
   for (let a = 0; a < n; a++) {
-    const buyTerminal = data.terminalById.get(ids[a])
     const buys = data.buyOffers.get(ids[a])
     if (!buys) continue
     for (const buy of buys) {
+      const buyTerminal = data.terminalById.get(buy.terminalId)
       const item = data.commodityById.get(buy.commodityId)
       if (!item || item.isRaw || !item.isAvailableLive) continue
       for (let b = 0; b < n; b++) {
@@ -51,7 +51,7 @@ export function pairProfits(
           buy,
           sell,
           buyTerminal,
-          data.terminalById.get(ids[b]),
+          data.terminalById.get(sell.terminalId),
           ship,
           input.boxRange,
           input.smallHangar,

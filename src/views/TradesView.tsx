@@ -1,11 +1,13 @@
 import { useMemo, useState } from 'react'
 import { buildStaticIndexes } from '../api/indexes'
+import type { Location } from '../domain/locations'
 import { groupByStop, type CalcOptions, type DroppedCounts, type HaulSortKey } from '../calc'
 import { DataGate } from '../components/DataGate'
 import { StopSection } from '../components/StopSection'
 import { useTrades } from '../hooks/useTrades'
 import { boxRangeText, formatAgeMs, formatClock, formatInt } from '../lib/format'
-import { shortName } from '../lib/terminalNames'
+import { locationShortName } from '../domain/terminalDisplay'
+import { useLocations } from '../hooks/useLocations'
 import { useAppStore } from '../state/useAppStore'
 import { useDataStore } from '../state/useDataStore'
 import { sellOptions } from '../trip/sellElsewhere'
@@ -71,6 +73,8 @@ export function filterSummary(o: CalcOptions): string {
   return parts.join(' · ')
 }
 
+const EMPTY_LOCATIONS = new Map<string, Location>()
+
 function TradesContent() {
   const { input, result, data, vehicle, ready, now } = useTrades()
   const setTab = useAppStore((s) => s.setTab)
@@ -88,6 +92,8 @@ function TradesContent() {
   const completeRoute = useAppStore((s) => s.completeRoute)
   const trip = clampTrip(rawTrip, input.stops.length)
 
+  const locations = useLocations()
+  const locationByKey = locations?.locationByKey ?? EMPTY_LOCATIONS
   const { terminalById } = useMemo(
     () => buildStaticIndexes(staticData.commodities, staticData.terminals),
     [staticData],
@@ -97,7 +103,9 @@ function TradesContent() {
     [result, sort, input.stops.length],
   )
 
-  const routeText = input.stops.map((id) => shortName(terminalById.get(id), id)).join(' → ')
+  const routeText = input.stops
+    .map((key) => locationShortName(locationByKey.get(key), key))
+    .join(' → ')
   const dropped = droppedReasons(result.dropped)
   const filters = filterSummary(input.options)
   const board = onBoard(trip)
@@ -242,14 +250,15 @@ function TradesContent() {
       </div>
 
       <div className="stack">
-        {input.stops.map((terminalId, index) => (
+        {input.stops.map((locationKey, index) => (
           <StopSection
-            // stops are positions: the same terminal can appear more than once
-            key={`${index}-${terminalId}`}
+            // stops are positions: the same location can appear more than once
+            key={`${index}-${locationKey}`}
             index={index}
             stopCount={input.stops.length}
-            terminalId={terminalId}
+            locationKey={locationKey}
             options={byStop[index] ?? []}
+            locationByKey={locationByKey}
             terminalById={terminalById}
             stops={input.stops}
             freeScu={input.freeScu}

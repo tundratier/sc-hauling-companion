@@ -6,6 +6,13 @@ This document is the single source of truth for implementing v1.0. It is written
 
 ### Revision history
 
+**Revision 19 (2026-12-17)** — **locations**: a stop is a city, station or outpost, no longer a single terminal (§3, §6.9).
+- Lorville's `CBD Lorville` and `Lorville L19` are one stop; the trades use the best offer of either terminal.
+- The autocomplete gives one result per location (§7.4).
+- A TRADES card shows one part per terminal, separated by a line (§7.5, §7.6).
+- The suggestions work on locations (§6.7). The persisted route migrates (§6.9).
+- The "location-level stops" item leaves §10. Acceptance criterion 25, tests (§8.1).
+
 **Revision 18 (2026-11-17)** — real-usage feedback:
 - **Budget:** a budget in SHIP. A trade that costs more is listed with the load the budget buys and a `BUDGET` badge. It is hidden only when not even one box is affordable (§6.1, §6.3, §7.3, §7.5).
 - **Four steps:** SHIP → ROUTE → **EN ROUTE** → TRADES. The trade filters move from SHIP to EN ROUTE. Suggestions and their settings move from ROUTE to EN ROUTE, which shows filters on top and the route with suggestions at the bottom. The on/off toggle goes away; the search runs while EN ROUTE is open (§6.7, §7.2–§7.4a).
@@ -205,7 +212,9 @@ Suggested feature branch sequence (each ends green on `test` + `lint`):
 
 | Term | Meaning |
 |---|---|
-| **Stop** | One entry in the user's route: a commodity terminal at a given position (index 0…n-1). The same terminal may appear more than once. |
+| **Stop** | One entry in the user's route: a **location** at a given position (index 0…n-1). The same location may appear more than once. (Before revision 19 a stop was a single terminal.) |
+| **Location** | A city, space station or outpost with one or more commodity terminals, e.g. Lorville with `CBD Lorville` (the trade division) and `Lorville L19` (the admin office) (§6.9). |
+| **Terminal** | One commodity terminal (UEX E2 row). Prices, box sizes and inventory are per terminal. |
 | **Segment** | The flight between stop k and stop k+1. |
 | **SCU** | Standard Cargo Unit. Prices from UEX are per SCU. |
 | **Box / container size** | Cargo containers come in 1, 2, 4, 8, 16, 24, 32 SCU. Terminals sell/accept specific sizes; ships' grids accept specific sizes. |
@@ -382,7 +391,9 @@ Behavior:
 - `commodityById: Map<number, Commodity>`
 - `terminalById: Map<number, Terminal>`
 - `buyOffers: Map<terminalId, PriceOffer[]>` and `sellOffers: Map<terminalId, Map<commodityId, PriceOffer>>`
-- `terminalSearchIndex`: per terminal, a normalized haystack string (see §7.4).
+- `locations`, `locationByKey: Map<string, Location>`, `locationOfTerminal: Map<terminalId, string>` (§6.9), rebuilt when the availability toggle changes.
+- Location offers: `buyOffers(locationKey)` / `sellOffers(locationKey)`, the best offer per commodity over the location's terminals (§6.9).
+- `locationSearchIndex`: per location, a normalized haystack string (see §7.4).
 
 ### 5.4 Terminal map (static, pre-compiled)
 
@@ -429,7 +440,7 @@ The app is an installable PWA whose shell starts without network. Data stays wit
 
 ```ts
 interface CalcInput {
-  stops: number[];            // terminal ids in route order, length 2..10
+  stops: string[];            // location keys in route order (§6.9), length 2..10
   freeScu: number;            // C, integer ≥ 1
   shipBoxSizes: number[] | null; // from vehicle, null = unknown
   boxRange: { min: number; max: number }; // user-chosen box size range, values from STD (1..32), min ≤ max
@@ -515,7 +526,7 @@ The calculator returns **one list of buy options per stop**: for each stop index
 
 Run the calculation in `useMemo`. Expected input is ≤ 10 stops × ~60 commodities, so a Web Worker is not needed.
 
-**Same terminal twice**: stops are positions, so a terminal visited twice is treated as two independent stops.
+**Same location twice**: stops are positions, so a location visited twice is treated as two independent stops. Offers are looked up per location (§6.9): "the buy offer at stop i" is the location's best buy offer for that commodity, together with its terminal.
 
 ### 6.6 Skip hauls vs. trading via the skipped stops
 
@@ -553,6 +564,7 @@ The app can suggest **dynamic stops**: extra terminals inserted between the user
 | Max detour `p` | 150 % | 100–300 %, step 10 |
 
 **Candidates** — a terminal T may become a dynamic stop iff all hold:
+- (since revision 19 the candidates are **locations** (§6.9); the rules below apply to the location and its terminals)
 - it is in the commodity terminal list (E2) with `is_available_live && is_visible`;
 - it has a node in the terminal map (§5.4);
 - it is **not in a city** (`city_name` empty); outposts, stations and moon/planet surface terminals without a city are fine;
@@ -567,11 +579,11 @@ The app can suggest **dynamic stops**: extra terminals inserted between the user
 - **Per planetary group:** at most the per-group max of dynamic stops in each planetary group over the whole route. Only terminal stops count: flying via a planet to reach a terminal on its moon is one stop (the map's `travel` already includes the via-planet distance). Fixed stops don't count towards the limit; accepted dynamic stops do.
 - **Totals:** at most the total max of dynamic stops (accepted + new), and fixed + dynamic ≤ 10.
 
-**Objective.** Among all insertions that satisfy the constraints, pick the one with the highest `P`; ties → shorter total travel distance `Σ d` over the route, then fewer dynamic stops, then the lexicographically smallest list of terminal ids. Then:
+**Objective.** Among all insertions that satisfy the constraints, pick the one with the highest `P`; ties → shorter total travel distance `Σ d` over the route, then fewer dynamic stops, then the lexicographically smallest list of location keys (terminal ids before revision 19). Then:
 - drop every dynamic stop the chosen chain neither buys nor sells at (it adds nothing);
 - **only suggest if `P(with dynamic stops) > P(fixed stops only)`**; otherwise there is no suggestion ("No profitable stops within a 150 % detour").
 
-**Result:** `{ stops: SuggestedStop[], profitBefore, profitAfter, distanceBefore, distanceAfter, legs }` where each `SuggestedStop` has `terminalId`, `gapIndex` (inserted after fixed stop `gapIndex`), its position inside the gap, and its role in the chain (`buy` commodity → sell stop, `sell` commodity ← buy stop, or both), and `legs` is the chosen chain in §6.6 form over the combined route.
+**Result:** `{ stops: SuggestedStop[], profitBefore, profitAfter, distanceBefore, distanceAfter, legs }` where each `SuggestedStop` has `locationKey` (`terminalId` before revision 19), `gapIndex` (inserted after fixed stop `gapIndex`), its position inside the gap, and its role in the chain (`buy` commodity → sell stop, `sell` commodity ← buy stop, or both), and `legs` is the chosen chain in §6.6 form over the combined route.
 
 **Search.** The implementer chooses the algorithm, but the result MUST be the exact optimum for the default options on realistic data (e.g. 5 fixed Stanton stops, all Stanton commodity terminals as candidates). Hints: precompute the best haul profit for every ordered candidate/fixed terminal pair once per input change; prune candidates per gap by the single-stop detour and forward rules before combining; `P` of an ordered stop list is a longest-path DP (`f(k) = max(f(k−1), max_{i<k} f(i) + w(i, k))`). For non-default options the search MAY stop at a time budget of 2 s and then labels the result "best found". Determinism: same inputs → same suggestion.
 
@@ -594,6 +606,56 @@ Use case: the player wants to load and unload without worrying about other playe
   - It never filters **fixed** stops or trades: the player chose those stops.
   - Every route stop that isn't safe shows a `NO SAFE ZONE` badge (`--warn` outline, badge style of §7.5). It appears in the ROUTE and EN ROUTE stop rows and in the TRADES stop header, whether the option is on or off, so the player knows before flying there.
 - Known limitation: the rule treats every station as safe. Starlight Service Station (Pyro) only lists an L pad in UEX and may have no hangar. Fix it in the data rule if players report it.
+
+### 6.9 Locations: one stop per city, station or outpost (revision 19)
+
+Cities have a trade division that buys from the player and an admin office that sells to the player. Treating them as two stops makes no sense: the player selects "Lorville", and the trades use both terminals.
+
+**Data on 2026-12-17:** 114 live commodity terminals in 108 locations. Six locations have two terminals each:
+
+| Location | Terminals (`nickname`) |
+|---|---|
+| Area18 | `TDD Area 18` (buys 84 commodities from the player), `Area 18 IO Tower` (sells 13) |
+| Lorville | `CBD Lorville`, `Lorville L19` |
+| New Babbage | `TDD New Babbage`, `MTP New Babbage` |
+| Orison | `TDD Orison`, `Orison Providence` |
+| CRU-L4 Shallow Fields Station | `CRU-L4`, `CRU-L4 Locker` |
+| CRU-L5 Beautiful Glen Station | `CRU-L5`, `CRU-L5 Maintenance` |
+
+The two terminals of a location share almost no commodities: at most 1 buy and 3 sell overlaps. Stations are merged the same way as cities, because the reason is the same.
+
+**Location**
+- Key: `city:<id_city>`, `station:<id_space_station>` or `outpost:<id_outpost>`, whichever the terminal has. Every live commodity terminal has exactly one of them. A terminal with none gets `terminal:<id>` as a fallback (a location of one).
+- `terminals`: the location's commodity terminals that pass the current availability filter (`is_available_live && is_visible`, or all of them with "show unavailable terminals", §7.4). They are sorted by how many commodities each buys from the player (sell offers), most first, then by `id`. So the trade division comes first, which matches the order of play: sell on arrival, then buy.
+- A location without terminals under the current filter does not exist for search and suggestions.
+- `name`: the `displayname` of its first terminal, the in-game name (`Lorville`, `Area18`, `CRU-L4 Shallow Fields Station`). The secondary display line follows §7.4.
+- `kind` (`city` / `station` / `outpost` / `other`), `starSystemName`, `planetName`, `moonName` come from the first terminal. `safeLoading` (§6.8) is the same for every terminal of a location.
+- Map node (§5.4): the node of its first terminal that has one. All terminals of a location are on one node anyway.
+- Built once per static data load and the availability toggle, as derived indexes (§5.3): `locations`, `locationByKey`, `locationOfTerminal`.
+
+**Stops are locations.**
+- `CalcInput.stops` and the persisted route hold location keys (strings), not terminal ids.
+- A location visited twice is two stops, like a terminal before.
+- The route limit of 10 counts locations.
+
+**Offers per location:** `buyOffers(location)` and `sellOffers(location)` merge the offers of its terminals.
+- For each commodity, keep the **best** one: the lowest `price_buy` for buying, the highest `price_sell` for selling. On a tie, the newer `date_modified` wins, then the lower terminal id.
+- Each offer keeps its terminal id. A haul therefore carries `buyTerminalId` and `sellTerminalId`, and everything per terminal uses those: box sizes, `max_container_size`, the elevator cap (§6.3), price ages and inventory.
+- Picking the best price first, instead of comparing hauls per terminal pair, is deliberate. The overlaps are tiny and every merged terminal takes 32 SCU boxes.
+- There are no trades inside one stop (buy at the admin office, sell at the trade division of the same city). Hauls stay `i < j`.
+
+**Everything else works on locations:**
+- the autocomplete and the route rows (§7.4);
+- the TRADES stop cards (§7.5) and the trip (§7.6);
+- the profitable-stops candidates (§6.7): a location is a candidate if it meets the rules there; "not in a city" means `kind ≠ city`;
+- the per-group count, which counts location stops.
+
+**Migration of the persisted state** (store version bump):
+- Every stored terminal id becomes the key of its location (via `locationOfTerminal`). `origins` carry over.
+- Adjacent stops that end up as the same location merge into one (a route `TDD Area 18 → Area 18 IO Tower` becomes one Area18 stop). The merged stop is `fixed` if either was.
+- If merging changed the stop list, the trip resets as for any route edit (§7.6). Otherwise trip progress is kept: stop indices are unchanged, and the snapshots don't depend on terminal ids.
+- Terminal ids unknown to the current data are kept as `terminal:<id>`, which shows as an unknown stop, as an unknown terminal does today.
+- The migration needs the static data. If the persisted state loads before it, the route is migrated as soon as the static data is there, and nothing is shown or computed for the old ids in between.
 
 ---
 
@@ -673,11 +735,11 @@ These values are a starting point. Tune them in the browser to match the warm-wh
 
 ### 7.4 ROUTE view
 
-- Ordered list of stops (2–10). Each row: position number, terminal display, drag handle (pointer + touch reorder; MUST also provide up/down buttons for accessibility), remove button. Rows SHOULD stay compact (about 64–72 px): place the row controls side by side, not stacked.
-- **Terminal display** (same format in the route rows, the autocomplete results and the TRADES view):
-  - Primary line: `displayname`.
+- Ordered list of stops (2–10). Each row: position number, location display, drag handle (pointer + touch reorder; MUST also provide up/down buttons for accessibility), remove button. Rows SHOULD stay compact (about 64–72 px): place the row controls side by side, not stacked.
+- **Location display** (revision 19: stops are locations, §6.9; same format in the route rows, the autocomplete results, EN ROUTE and the TRADES view):
+  - Primary line: the location's `name` (its terminals' `displayname`).
   - Secondary line: the parts below joined with ` · `, skipping null/empty parts and any part that equals, or is contained in, the primary line or an earlier part (case-insensitive, after the normalization in the autocomplete rules):
-    1. `name`, only when it differs from `displayname`. This keeps the Area18 terminals apart, e.g. `TDD - Trade and Development Division - Area 18`.
+    1. For a location with **one** terminal: its `name`, only when it differs from `displayname`, as before. For a location with **several** terminals: their `nickname`s joined with ` + `, e.g. `TDD Area 18 + Area 18 IO Tower`.
     2. `planet_name`
     3. `moon_name`
     4. `star_system_name`
@@ -688,13 +750,13 @@ These values are a starting point. Tune them in the browser to match the warm-wh
     | `HDMS-Hahn` | `Hurston · Magda · Stanton` (previously the useless `HDMS-Hahn · Stanton`) |
     | `Shubin Mining Facility SM0-22` | `MicroTech · Stanton` |
     | `ARC-L1 Wide Forest Station` | `Admin - ARC-L1 · ArcCorp · Stanton` (and `Platinum Bay - ARC-L1 · ArcCorp · Stanton`) |
-    | `Area18` | `TDD - Trade and Development Division - Area 18 · ArcCorp · Stanton` |
+    | `Area18` | `TDD Area 18 + Area 18 IO Tower · ArcCorp · Stanton` (revision 19; before: one row per terminal) |
   - Cover this with unit tests using these fixture terminals.
-- "Add stop" field at the bottom = **autocomplete**:
-  - Source: terminals from E2 with `is_available_live && is_visible` (toggle "show unavailable terminals").
-  - Haystack per terminal: `name, nickname, displayname, fullname, code, space_station_name, city_name, outpost_name, moon_name, planet_name, orbit_name, star_system_name`, lower-cased and diacritics-stripped (`normalize('NFD').replace(/\p{Diacritic}/gu,'')`), with `-`, `_`, `.` and `'` treated as spaces so `"arc l1"`, `"arcl1"` and `"ARC-L1"` all match.
+- "Add stop" field at the bottom = **autocomplete**, one result per **location** (§6.9):
+  - Source: locations built from the terminals from E2 with `is_available_live && is_visible` (toggle "show unavailable terminals").
+  - Haystack per location: the fields below of **all** its terminals joined, so `lorville`, `cbd`, `l19` and `tdd area 18` all find their city. Fields: `name, nickname, displayname, fullname, code, space_station_name, city_name, outpost_name, moon_name, planet_name, orbit_name, star_system_name`, lower-cased and diacritics-stripped (`normalize('NFD').replace(/\p{Diacritic}/gu,'')`), with `-`, `_`, `.` and `'` treated as spaces so `"arc l1"`, `"arcl1"` and `"ARC-L1"` all match.
   - Matching: split query into tokens; a terminal matches if **every** token is a substring of the haystack (also try the haystack with spaces removed so `"area18"` matches `"Area 18"`).
-  - Ranking: exact `code`/`nickname` match > `displayname`/`nickname` prefix > word-start match > substring; tie-break alphabetical by `displayname`. Show max 12 results.
+  - Ranking: exact `code`/`nickname` match > `displayname`/`nickname` prefix > word-start match > substring; tie-break alphabetical by `displayname`. Show max 12 results. For a location, a rank criterion counts as met when any of its terminals meets it.
   - Results show as an overlay list above the on-screen keyboard; keyboard support (↑ ↓ Enter Esc) on desktop. Selecting adds the stop and clears the input (focus stays to add the next).
   - Start filtering at 1 character; no network calls (all local).
 - "Clear route" with confirmation; "Reverse route" button.
@@ -743,9 +805,15 @@ Behaviour:
   - fewer than 2 stops → hint linking to ROUTE;
   - no profitable trades → "No profitable trades along this route" + count of dropped trades by reason (`boxTooLarge`, `boxTooSmall`, `elevator`, illegal filter, volatile filter, price-age filter, `lowStock` filter, `lowDemand` filter, `budget`). The filter reasons link to EN ROUTE.
 - **Stop sections**, one per stop in route order:
-  - Header: stop number + terminal display (§7.4), plus `NO SAFE ZONE` when the stop fails the safe-loading rule (§6.8).
+  - Header: stop number + location display (§7.4), plus `NO SAFE ZONE` when the stop fails the safe-loading rule (§6.8).
   - Body: the buy options for that stop (§6.5) as a compact list. Show the top 5; a "Show N more" button expands the rest.
   - A stop with no options says "Nothing profitable to buy here". The last stop says "Final stop — sell only".
+  - **Location with several terminals** (revision 19, §6.9): still **one card**. The body has one part per terminal that has something to show (sell reminders at it, or buy options from it), in the location's terminal order.
+    - **Divider and label:** parts are separated by a 1 px `--line` divider. Each part starts with a small label holding the terminal's `nickname` (12 px uppercase mono, `--amber-dim`, e.g. `CBD LORVILLE`).
+    - **Contents:** each part holds its own `SELL HERE` reminders, then its own buy options, with top 5 and "Show N more" **per part**.
+    - **Card-level items:** the Depart button, the departed summary and the empty texts ("Nothing profitable to buy here", "Final stop — sell only") belong to the card, not to a part.
+    - **One terminal only:** a location where only one terminal has something to show, and a single-terminal location, look exactly as before, with no label and no divider.
+  - Row 2 of an option line already names the sell terminal (`→ #3 CBD Lorville`, the sell terminal's `nickname`). At a merged location that tells the player which counter to go to.
 - **Option line** (collapsed, up to three text rows). **At the current stop, tapping the line toggles it as bought** (§7.6). It is a toggle button (`aria-pressed`), ≥ 44 px tall. Details have their **own, clearly labelled button** (see Details button). Contents:
   - Row 1: commodity name, followed directly by its **allowed box sizes** (e.g. `Laranite □ 4·8·16`). The **Details button** is right-aligned on the same row.
   - Row 2: `→ #3 TDD Area 18` — sell stop number + short terminal name (`nickname`, falling back to `displayname`), followed by **all badges** (`SKIPS 1`, `ILLEGAL`, warnings …).
@@ -839,6 +907,7 @@ interface BoughtLine {
 **Sell reminders** (at stop `j`, shown above that stop's buy list, under the heading `SELL HERE`):
 
 - One reminder per bought line whose **effective sell stop** `sellAt ?? sellStop` is `j`.
+- At a location with several terminals (§6.9, §7.5), the reminder sits in the part of the terminal that buys the commodity from the player. That is the location's current best sell offer, or, without a current offer, the first part. The snapshot also stores `sellTerminalId` (and `sellTerminalIdAt` for a moved reminder). Older persisted lines without it go to the first part.
 - Format: `✓ Scrap · bought #2 Everus Harbor @ 2,954 → sell @ 3,600 /SCU`, plus the `ILLEGAL` badge if applicable. Styling: `--sel` left border, no fill. A moved reminder adds `· moved from #3` and uses the sell price of its new stop.
 - Reminders at stops that are not the current stop are shown dimmed (still upcoming).
 - Departing stop `j` ends its reminders; they are counted as "Sold" in the departed summary.
@@ -913,6 +982,12 @@ interface BoughtLine {
     - With "Safe loading only" on, EN ROUTE never suggests a Pyro outpost or a Stanton outpost without an armistice zone, but still suggests stations in every system and Stanton outposts with an armistice zone.
     - Route stops that fail the rule carry a `NO SAFE ZONE` badge in ROUTE, EN ROUTE and the TRADES stop header, whether the toggle is on or off.
     - Fixed stops are never removed or filtered.
+25. Locations (§6.9):
+    - Typing `lorville`, `cbd` or `l19` in the stop field gives **one** result, Lorville, whose secondary line names both terminals.
+    - A route through Lorville lists trades bought at `Lorville L19` and trades sold at `CBD Lorville` for that one stop.
+    - Its TRADES card shows one part per terminal with something to show, separated by a line and labelled with the nickname. Single-terminal locations look as before.
+    - A saved route `TDD Area 18 → Area 18 IO Tower → …` loads as one Area18 stop.
+    - Suggestions never propose a city, and never a location already in the route.
 
 ### 8.1 Required unit tests (minimum)
 
@@ -936,6 +1011,15 @@ interface BoughtLine {
   - The install button is absent without `beforeinstallprompt`. After the event it shows and calls `prompt()`, and it disappears after the outcome and on `appinstalled`. It is absent in `display-mode: standalone` (mocked `matchMedia`).
   - The footer shows the build version.
 - Autocomplete ranking and tokenization cases from criterion 3 (use small fixture terminals).
+- Locations (§6.9):
+  - Grouping by `id_city` / `id_space_station` / `id_outpost` with the `terminal:<id>` fallback. Terminal order (most sell offers first, then id).
+  - The availability filter, and a location without terminals is absent.
+  - Best offer per commodity, with the tie-breaks; the haul gets the right `buyTerminalId` / `sellTerminalId` and that terminal's box sizes and elevator cap.
+  - No trade inside one stop.
+  - Autocomplete: one result per location, matching any terminal's fields.
+  - Migration: terminal ids → keys, adjacent duplicates merged (`fixed` wins), the trip reset only when the list changed, unknown ids kept.
+  - TRADES card parts: labels and dividers only with ≥ 2 parts; reminders in the selling terminal's part; top 5 per part.
+  - Suggestions: city locations excluded, per-group counting per location.
 - Budget (§6.3):
   - Without a budget, nothing changes.
   - 46 SCU at 7,400/SCU with B = {8,16} and a budget of 250,000: affordable 33 SCU → `qtyMax` 32, investment 236,800, `budgetCap` set.
@@ -1010,9 +1094,8 @@ All information required by the stated v1.0 feature set is available from public
 ## 10. Future (not v1.0)
 
 - Per-segment free SCU (mission cargo pickup/drop-off).
-- Location-level stops (merge terminals at the same station/city).
 - Travel distance and profit/hour via `terminals_distances` (cached per pair).
 - aUEC budget constraint.
 - Split-load helper: tap a line to enter the SCU actually bought (e.g. stock limit at the terminal), and the stop's other lines recompute profit for the remaining space.
 - Cargo-on-board tracking / route plans (removed in revision 2 in favour of per-stop lists). Brought back with user-entered stock limits, plan optimization would need a min-cost-flow formulation.
-- Share route via URL (encode terminal ids).
+- Share route via URL (encode location keys).

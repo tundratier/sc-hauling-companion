@@ -1,4 +1,5 @@
 import type { PriceIndexes, StaticIndexes } from '../api/indexes'
+import type { LocationIndexes } from '../domain/locations'
 import type { Commodity, PriceOffer } from '../domain/types'
 import type { BoxCount } from './boxes'
 import type { ElevatorCap } from './elevator'
@@ -32,8 +33,8 @@ export const DEFAULT_CALC_OPTIONS: CalcOptions = {
 }
 
 export interface CalcInput {
-  /** Terminal ids in route order, length 2..10. */
-  stops: number[]
+  /** Location keys in route order (SPEC §6.9), length 2..10. */
+  stops: string[]
   /** Free cargo space C, integer ≥ 1. */
   freeScu: number
   /** Box sizes the ship takes; null = unknown. */
@@ -48,7 +49,7 @@ export interface CalcInput {
 }
 
 /** Lookup tables the calculation reads (built once per dataset load). */
-export type CalcData = StaticIndexes & PriceIndexes
+export type CalcData = StaticIndexes & LocationIndexes & PriceIndexes
 
 export interface HaulFlags {
   illegal: boolean
@@ -123,6 +124,9 @@ export interface Haul {
   skips: number
   buyOffer: PriceOffer
   sellOffer: PriceOffer
+  /** The terminals of the offers: at a location with several, which one buys / sells here. */
+  buyTerminalId: number
+  sellTerminalId: number
   unitBuy: number
   unitSell: number
   /** Profit per SCU. */

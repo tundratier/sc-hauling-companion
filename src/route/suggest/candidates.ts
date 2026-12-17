@@ -1,43 +1,44 @@
 import type { CalcData } from '../../calc'
-import type { Terminal } from '../../domain/types'
+import { isAvailableTerminal, type Location } from '../../domain/locations'
 import type { MapIndexes } from './map'
 
 /**
- * Terminals that may become dynamic stops (§6.7): available and visible, with a node in the
- * terminal map, not in a city, in a star system the fixed stops already use, not a fixed stop,
- * not dismissed, and with at least one buy or sell offer of an eligible commodity. With
- * `safeLoadingOnly` also safe for loading (§6.8). Sorted by terminal id (the search is
+ * Locations that may become dynamic stops (§6.7, §6.9): available and visible, with a node in
+ * the terminal map, not a city, in a star system the fixed stops already use, not already a stop
+ * of the route, not dismissed, and with at least one buy or sell offer of an eligible commodity.
+ * With `safeLoadingOnly` also safe for loading (§6.8). Sorted by key (the search is
  * deterministic).
  */
-export function candidateTerminals(
-  terminals: Terminal[],
-  fixed: number[],
-  dismissed: number[],
+export function candidateLocations(
+  locations: Location[],
+  routeKeys: string[],
+  dismissed: string[],
   map: MapIndexes,
   data: CalcData,
   safeLoadingOnly = false,
-): Terminal[] {
+): Location[] {
   const systems = new Set<number>()
-  for (const id of fixed) {
-    const node = map.nodeOfTerminal(id)
+  for (const key of routeKeys) {
+    const location = data.locationByKey.get(key)
+    const node = location && map.nodeOfLocation(location)
     if (node) systems.add(map.systemOf(node))
   }
-  const excluded = new Set([...fixed, ...dismissed])
+  const excluded = new Set([...routeKeys, ...dismissed])
   const eligible = (commodityId: number) => {
     const c = data.commodityById.get(commodityId)
     return !!c && !c.isRaw && c.isAvailableLive
   }
-  const hasOffer = (id: number) =>
-    (data.buyOffers.get(id)?.some((o) => eligible(o.commodityId)) ?? false) ||
-    [...(data.sellOffers.get(id)?.keys() ?? [])].some(eligible)
+  const hasOffer = (key: string) =>
+    (data.buyOffers.get(key)?.some((o) => eligible(o.commodityId)) ?? false) ||
+    [...(data.sellOffers.get(key)?.keys() ?? [])].some(eligible)
 
-  return terminals
-    .filter((t) => {
-      if (!t.isAvailableLive || !t.isVisible || t.cityName.trim() !== '') return false
-      if (excluded.has(t.id)) return false
-      if (safeLoadingOnly && !t.safeLoading) return false
-      const node = map.nodeOfTerminal(t.id)
-      return !!node && systems.has(map.systemOf(node)) && hasOffer(t.id)
+  return locations
+    .filter((l) => {
+      if (l.kind === 'city' || !l.terminals.some(isAvailableTerminal)) return false
+      if (excluded.has(l.key)) return false
+      if (safeLoadingOnly && !l.safeLoading) return false
+      const node = map.nodeOfLocation(l)
+      return !!node && systems.has(map.systemOf(node)) && hasOffer(l.key)
     })
-    .sort((a, b) => a.id - b.id)
+    .sort((a, b) => (a.key < b.key ? -1 : a.key > b.key ? 1 : 0))
 }

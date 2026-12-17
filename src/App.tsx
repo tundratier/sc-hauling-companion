@@ -1,4 +1,5 @@
 import { useEffect } from 'react'
+import { useAdoptLegacyRoute } from './hooks/useLocations'
 import { AppHeader } from './components/AppHeader'
 import { OfflineBanner } from './components/OfflineBanner'
 import { TabBar, panelId, tabId } from './components/TabBar'
@@ -14,6 +15,9 @@ export default function App() {
   const tab = useAppStore((s) => s.tab)
   const setTab = useAppStore((s) => s.setTab)
   const liveVersion = useDataStore((s) => s.staticData?.gameVersion)
+
+  // A route saved with terminal ids becomes a route of locations once the data is there.
+  useAdoptLegacyRoute()
 
   // Startup: cached static data first, revalidated in the background.
   useEffect(() => {
